@@ -23,18 +23,21 @@ separate decision with its own approval.
 | Beta deploy | PO | `approval_reference` in dispatch + live manifest |
 | Main merge | PO | PR / merge commit |
 | Production deploy | PO (after main CI PASS) | `approval_reference` + CI run ID in manifest |
-| Beta / production rollback | PO | `approval_reference` + prior approved SHA (and `artifact_run_id` when frozen) |
+| Beta / production rollback | PO | `approval_reference` + prior approved SHA and required `artifact_run_id` (frozen dist + prior manifest) |
 
 A workflow run cannot produce a deployment without `approval_reference`,
-`source_sha`, and (for production) dispatch from `main`. The approval reference
-is not an identity check — it is a traceability record of the PO decision.
+`source_sha`, `baseline_sha` and (for production) dispatch from `main` with
+`source_ref` = `refs/heads/main`. Rollbacks additionally need the prior
+deployment run and its approved manifest. The approval reference is not an
+identity check — it is a traceability record of the PO decision.
 
 ## 3. Release channels
 
 - **Beta** — `/ADOP0001/beta/`, any approved branch/RC SHA. Purpose: PO UAT.
   Data isolated by namespace. Removable; removal touches no production bytes and
   no browser data.
-- **Production** — `/ADOP0001/`, approved main SHA only.
+- **Production** — `/ADOP0001/`, approved main SHA only; the SHA must be an
+  ancestor of `origin/main`.
 - **RC freeze** — code SHA, qualification SHA and evidence HEAD are recorded; any
   later product-code change invalidates the qualification evidence.
 
@@ -42,18 +45,27 @@ is not an identity check — it is a traceability record of the PO decision.
 
 Every deployment runs the quality gate on the exact source SHA: typecheck,
 Vitest, and either prior successful CI evidence or the full gate (toolchains,
-generated-code QA, project-language QA, E2E). The Pages site is assembled from
+generated-code QA, project-language QA, E2E). CI evidence must have the same
+`headSha` as the checked-out source and must not be a publishing run. The live
+production site is verified against the committed
+`tools/release/production-baseline.json` (full file list + hashes + source SHA)
+before assembling; any drift refuses the deploy. The Pages site is assembled from
 the live baseline plus one channel overlay; the untouched channel must be
 hash-identical or the deployment aborts. Deployments are serialised by one
-concurrency lock.
+concurrency lock, and dispatch inputs reach the shell only via validated
+environment variables.
 
 ## 5. Preservation and rollback
 
 The live `site-manifest.json` is authoritative: it records each channel's source
 SHA, file hashes, artifact SHA-256, CI run, deployment time and approval
-reference. Rollback prefers the frozen `channel-dist-<sha>` artifact; otherwise
-the prior approved SHA is rebuilt through the gate. Production rollback must use
-the previous approved SHA — never the current live bytes as a source.
+reference. A rollback requires the prior deployment's `artifact_run_id`; its
+frozen `channel-dist-<sha>` must reproduce the approved manifest's hashes and the
+manifest must record an approval for that channel/SHA — a newer tree is never
+rebuilt or used. Production rollback must use the previous approved main SHA and
+re-verifies the production baseline; after any production deploy/rollback the
+workflow emits a refreshed baseline artifact that must be reviewed and committed
+before the next deploy (fail-closed).
 
 ## 6. Live Gateway policy
 

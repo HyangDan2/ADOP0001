@@ -12,6 +12,29 @@ const live = readFileSync(path.join(ROOT, '.github/workflows/deploy.yml'), 'utf8
 const reference = readFileSync(path.join(ROOT, 'docs/ci-workflow.yml'), 'utf8');
 const site = readFileSync(path.join(ROOT, 'tools/release/site.mjs'), 'utf8');
 
+/** Every `run:` body (block or inline), so we can prove no dispatch input reaches a shell. */
+function runBlocks(text: string): string[] {
+  const lines = text.split('\n');
+  const blocks: string[] = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const opener = lines[index].match(/^(\s*)run: \|\s*$/);
+    if (opener) {
+      const indent = opener[1].length + 2;
+      const body: string[] = [];
+      for (let next = index + 1; next < lines.length; next += 1) {
+        const line = lines[next];
+        if (line.trim() && (line.match(/^\s*/)?.[0].length ?? 0) < indent) break;
+        body.push(line);
+      }
+      blocks.push(body.join('\n'));
+      continue;
+    }
+    const inline = lines[index].match(/^(\s*)run:\s*(\S.*)$/);
+    if (inline) blocks.push(inline[2]);
+  }
+  return blocks;
+}
+
 describe('on-demand deployment workflow (WO-OPS-01C)', () => {
   it('offers every lifecycle action and only publishes on dispatch', () => {
     for (const action of ['beta-deploy', 'beta-rollback', 'beta-remove', 'production-deploy', 'production-rollback']) {
@@ -69,6 +92,57 @@ describe('on-demand deployment workflow (WO-OPS-01C)', () => {
   it('keeps the documented gate copy in step with the live workflow', () => {
     for (const marker of ['beta-deploy', 'pages-site', 'approval_reference', 'site.mjs verify']) {
       expect(reference, marker).toContain(marker);
+    }
+    expect(reference).toBe(live);
+  });
+});
+
+describe('WO-OPS-01 final corrections', () => {
+  it('locks deployments to the committed production artifact list and SHA', () => {
+    const baseline = JSON.parse(readFileSync(path.join(ROOT, 'tools/release/production-baseline.json'), 'utf8')) as {
+      kind: string;
+      sourceSha: string;
+      files: Record<string, string>;
+      artifactSha256: string;
+    };
+    expect(baseline.kind).toBe('adop0001.production-baseline.v1');
+    expect(baseline.sourceSha).toBe('04dd2fc0808e199d5baa09b8b290a5dee25dd4a4');
+    expect(Object.keys(baseline.files)).toHaveLength(11);
+    expect(baseline.artifactSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(live).toContain('baseline_sha:');
+    expect(live).toContain('tools/release/production-baseline.json');
+    expect(live).toContain('--expect-sha "$BASELINE_SHA"');
+    expect(site).toContain('Production baseline mismatch');
+    expect(site).toContain('Production baseline SHA mismatch');
+    expect(site).toContain('Production baseline artifact hash does not match its file list');
+  });
+
+  it('binds CI evidence to the checkout SHA and excludes publishing runs', () => {
+    expect(live).toContain('ACTUAL_SHA=$(git rev-parse HEAD)');
+    expect(live).toContain('test "$ACTUAL_SHA" = "$SOURCE_SHA"');
+    expect(live).toContain('--json headSha,conclusion,jobs');
+    expect(live).toContain('select(.name == "deploy" and .conclusion == "success")');
+    expect(live).toContain('[ "$RUN_SHA" = "$ACTUAL_SHA" ]');
+  });
+
+  it('restricts production to main and rollback to approved prior evidence', () => {
+    expect(live).toContain('source_ref must be refs/heads/main for production actions');
+    expect(live).toContain('git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main');
+    expect(live).toContain('rollback requires artifact_run_id');
+    expect(live).toContain('artifact_run_id is only valid for rollbacks');
+    expect(live).toContain('rollback-check');
+    expect(live).toContain('--prior-approval');
+    expect(site).toContain('Rollback requires a prior approved deployment manifest');
+    expect(site).toContain('no approved deployment record for this SHA');
+    expect(site).toContain('Rollback artifact does not match the approved deployment');
+  });
+
+  it('never interpolates dispatch inputs into shell text', () => {
+    const blocks = runBlocks(live);
+    expect(blocks.length).toBeGreaterThan(10);
+    for (const block of blocks) {
+      expect(block).not.toMatch(/\$\{\{\s*inputs\./);
+      expect(block).not.toMatch(/\$\{\{\s*github\.event\./);
     }
   });
 });

@@ -24,6 +24,14 @@ export interface SiteManifest {
   }>;
 }
 
+export interface ProductionBaseline {
+  kind: string;
+  sourceSha: string;
+  capturedAt: string;
+  files: Record<string, string>;
+  artifactSha256: string;
+}
+
 export function sha256(data: Uint8Array | string): string;
 export function canonicalJson(value: unknown): string;
 export function safeRelative(input: string): string;
@@ -34,6 +42,19 @@ export function hashFiles(root: string, files: string[]): Promise<Record<string,
 export function snapshot(root: string): Promise<Record<SiteChannel, Record<string, string>>>;
 export function diffHashes(expected: Record<string, string>, actual: Record<string, string>): string[];
 export function emptyManifest(now: string): SiteManifest;
+export function productionBaseline(productionFiles: Record<string, string>, sourceSha: string, now: string): ProductionBaseline;
+export function readProductionBaseline(file: string): Promise<ProductionBaseline>;
+export function verifyProductionBaseline(
+  baseline: ProductionBaseline | null,
+  liveProduction: Record<string, string>,
+  expectedSha?: string,
+): void;
+export function verifyRollback(options: {
+  manifest: SiteManifest | null;
+  channel: SiteChannel;
+  sourceSha: string;
+  distProduction: Record<string, string>;
+}): { approvalReference: string; record: ChannelRecord };
 export function readManifest(root: string): Promise<SiteManifest | null>;
 export function verifyBaseline(root: string, manifest: SiteManifest | null): Promise<void>;
 export function targetFiles(action: string, files: string[]): { channel: SiteChannel; files: string[] };
@@ -46,6 +67,8 @@ export function assembleSite(options: {
   sourceSha: string;
   approvalReference: string;
   ciRunId: string;
+  priorApproval?: string;
+  priorRun?: string;
   now?: string;
 }): Promise<{ manifest: SiteManifest; channel: SiteChannel; files: Record<string, string> }>;
 export function discoverPaths(text: string, fromUrl: string, baseUrl: string, kind: 'html' | 'css' | 'json'): string[];
@@ -53,5 +76,7 @@ export function captureSite(options: {
   baseUrl: string;
   outDir: string;
   extraPaths?: string[];
+  baseline?: ProductionBaseline | null;
+  expectSha?: string;
 }): Promise<{ manifest: SiteManifest; files: string[] }>;
 export function verifyLive(options: { baseUrl: string; expectedManifest: SiteManifest }): Promise<SiteManifest>;

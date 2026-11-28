@@ -16,10 +16,16 @@ import {
   discoverPaths,
   emptyManifest,
   listFiles,
+  productionBaseline,
   readManifest,
+  snapshot,
   verifyLive,
+  verifyProductionBaseline,
+  verifyRollback,
   type SiteManifest,
 } from '../../tools/release/site.mjs';
+
+const PRODUCTION_SHA = '04dd2fc0808e199d5baa09b8b290a5dee25dd4a4';
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -49,17 +55,35 @@ async function liveSite(): Promise<string> {
     'favicon.svg': '<svg/>',
   });
   const manifest = emptyManifest('2026-11-01T00:00:00.000Z');
-  const { snapshot } = await import('../../tools/release/site.mjs');
   const files = await snapshot(live);
   manifest.channels.production = {
     state: 'DEPLOYED',
-    sourceSha: '04dd2fc',
+    sourceSha: PRODUCTION_SHA,
     files: files.production,
     artifactSha256: 'baseline',
     deployedAt: '2026-11-01T00:00:00.000Z',
   };
   await writeFile(path.join(live, 'site-manifest.json'), JSON.stringify(manifest, null, 2));
   return live;
+}
+
+async function serveSite(root: string): Promise<string> {
+  const server = createServer(async (request, response) => {
+    const relative = (request.url ?? '/').split('?')[0].replace(/^\/ADOP0001\//, '') || 'index.html';
+    try {
+      const body = await readFile(path.join(root, relative));
+      response.writeHead(200);
+      response.end(body);
+    } catch {
+      response.writeHead(404);
+      response.end('not found');
+    }
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('no port');
+  return `http://127.0.0.1:${address.port}/ADOP0001/`;
 }
 
 async function betaDist(): Promise<string> {
@@ -240,22 +264,7 @@ describe('site discovery and live verification', () => {
 
   it('captures a served site and verifies the deployed bytes', async () => {
     const siteRoot = await liveSite();
-    const server = createServer(async (request, response) => {
-      const relative = (request.url ?? '/').split('?')[0].replace(/^\/ADOP0001\//, '') || 'index.html';
-      try {
-        const body = await readFile(path.join(siteRoot, relative));
-        response.writeHead(200);
-        response.end(body);
-      } catch {
-        response.writeHead(404);
-        response.end('not found');
-      }
-    });
-    servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('no port');
-    const base = `http://127.0.0.1:${address.port}/ADOP0001/`;
+    const base = await serveSite(siteRoot);
 
     // The live site already carries a manifest, so capture downloads exactly that file set.
     const captured = await tempRoot();
@@ -268,5 +277,116 @@ describe('site discovery and live verification', () => {
     const broken = structuredClone(manifest) as SiteManifest;
     broken.channels.production.files['assets/app.js'] = '0'.repeat(64);
     await expect(verifyLive({ baseUrl: base, expectedManifest: broken })).rejects.toThrow(/bytes differ/);
+  });
+});
+
+describe('production baseline and rollback locks (WO-OPS-01 final correction)', () => {
+  it('accepts the exact artifact list and refuses missing, extra or changed files', async () => {
+    const live = await liveSite();
+    const files = (await snapshot(live)).production;
+    const baseline = productionBaseline(files, PRODUCTION_SHA, '2026-11-28T00:00:00.000Z');
+    expect(() => verifyProductionBaseline(baseline, files, PRODUCTION_SHA)).not.toThrow();
+
+    const missing = { ...files };
+    delete missing['assets/app.js'];
+    expect(() => verifyProductionBaseline(baseline, missing)).toThrow(/Production baseline mismatch.*missing assets\/app\.js/);
+
+    const extra = { ...files, 'assets/extra.js': '0'.repeat(64) };
+    expect(() => verifyProductionBaseline(baseline, extra)).toThrow(/Production baseline mismatch.*added assets\/extra\.js/);
+
+    const tampered = { ...files, 'assets/app.js': '0'.repeat(64) };
+    expect(() => verifyProductionBaseline(baseline, tampered)).toThrow(/Production baseline mismatch.*changed assets\/app\.js/);
+
+    expect(() => verifyProductionBaseline(baseline, files, '7d62a89'.padEnd(40, '0'))).toThrow(
+      /Production baseline SHA mismatch/,
+    );
+  });
+
+  it('rejects a baseline whose recorded artifact hash was edited', async () => {
+    const live = await liveSite();
+    const files = (await snapshot(live)).production;
+    const baseline = productionBaseline(files, PRODUCTION_SHA, '2026-11-28T00:00:00.000Z');
+    baseline.artifactSha256 = '0'.repeat(64);
+    expect(() => verifyProductionBaseline(baseline, files)).toThrow(/artifact hash does not match/);
+  });
+
+  it('captures the live site only when it matches the committed baseline and SHA', async () => {
+    const siteRoot = await liveSite();
+    const base = await serveSite(siteRoot);
+    const files = (await snapshot(siteRoot)).production;
+    const baseline = productionBaseline(files, PRODUCTION_SHA, '2026-11-28T00:00:00.000Z');
+
+    const captured = await captureSite({ baseUrl: base, outDir: await tempRoot(), baseline, expectSha: PRODUCTION_SHA });
+    expect(captured.manifest.channels.production.sourceSha).toBe(PRODUCTION_SHA);
+
+    await expect(
+      captureSite({ baseUrl: base, outDir: await tempRoot(), baseline, expectSha: '7d62a89'.padEnd(40, '0') }),
+    ).rejects.toThrow(/Production baseline SHA mismatch/);
+
+    const drifted = productionBaseline(
+      { ...files, 'assets/app.js': '0'.repeat(64) },
+      PRODUCTION_SHA,
+      '2026-11-28T00:00:00.000Z',
+    );
+    await expect(
+      captureSite({ baseUrl: base, outDir: await tempRoot(), baseline: drifted, expectSha: PRODUCTION_SHA }),
+    ).rejects.toThrow(/Production baseline mismatch/);
+  });
+
+  it('rolls back only to an approved, byte-identical frozen deployment', async () => {
+    const live = await liveSite();
+    const out = await tempRoot();
+    const dist = await betaDist();
+    const result = await assembleSite({
+      action: 'beta-deploy',
+      liveDir: live,
+      distDir: dist,
+      outDir: out,
+      sourceSha: PRODUCTION_SHA,
+      approvalReference: 'PO-BETA-1',
+      ciRunId: 'r1',
+      now: '2026-11-28T00:00:00.000Z',
+    });
+
+    const frozen = (await snapshot(dist)).production;
+    expect(() =>
+      verifyRollback({ manifest: result.manifest, channel: 'beta', sourceSha: PRODUCTION_SHA, distProduction: frozen }),
+    ).not.toThrow();
+
+    expect(() =>
+      verifyRollback({
+        manifest: result.manifest,
+        channel: 'beta',
+        sourceSha: '7d62a89'.padEnd(40, '0'),
+        distProduction: frozen,
+      }),
+    ).toThrow(/does not match recorded/);
+
+    const unapproved = structuredClone(result.manifest);
+    for (const deployment of unapproved.deployments) deployment.approvalReference = null;
+    expect(() =>
+      verifyRollback({ manifest: unapproved, channel: 'beta', sourceSha: PRODUCTION_SHA, distProduction: frozen }),
+    ).toThrow(/no approved deployment record/);
+
+    expect(() =>
+      verifyRollback({
+        manifest: result.manifest,
+        channel: 'beta',
+        sourceSha: PRODUCTION_SHA,
+        distProduction: { ...frozen, 'assets/beta.js': '0'.repeat(64) },
+      }),
+    ).toThrow(/does not match the approved deployment/);
+
+    await expect(
+      assembleSite({
+        action: 'beta-rollback',
+        liveDir: out,
+        distDir: dist,
+        outDir: await tempRoot(),
+        sourceSha: PRODUCTION_SHA,
+        approvalReference: 'PO-BETA-RB',
+        ciRunId: 'r2',
+      }),
+    ).rejects.toThrow(/prior approved deployment manifest/);
   });
 });

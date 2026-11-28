@@ -17,6 +17,7 @@ import { pathToFileURL } from 'node:url';
 
 export const SITE_MANIFEST = 'site-manifest.json';
 export const MANIFEST_VERSION = 'adop0001.site-manifest.v1';
+export const BASELINE_VERSION = 'adop0001.production-baseline.v1';
 const META_DIR = '_release/';
 const PRODUCTION = 'production';
 const BETA = 'beta';
@@ -119,6 +120,87 @@ export function emptyManifest(now) {
   };
 }
 
+/**
+ * The committed production baseline: the full artifact list and hashes of the
+ * approved live deployment, bound to the SHA that produced them. Every deploy
+ * compares the captured live site against this list before assembling anything.
+ */
+export function productionBaseline(productionFiles, sourceSha, now) {
+  const files = { ...productionFiles };
+  return {
+    kind: BASELINE_VERSION,
+    sourceSha,
+    capturedAt: now,
+    files,
+    artifactSha256: sha256(canonicalJson({ files })),
+  };
+}
+
+export async function readProductionBaseline(file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    throw new Error(`Production baseline unreadable: ${file}`);
+  }
+  return parsed;
+}
+
+export function verifyProductionBaseline(baseline, liveProduction, expectedSha = '') {
+  if (!baseline || baseline.kind !== BASELINE_VERSION) {
+    throw new Error('Production baseline is missing or has an unknown format');
+  }
+  if (!/^[0-9a-f]{40}$/.test(baseline.sourceSha ?? '')) {
+    throw new Error('Production baseline has no valid source SHA');
+  }
+  if (!baseline.files || typeof baseline.files !== 'object' || Object.keys(baseline.files).length === 0) {
+    throw new Error('Production baseline has no artifacts');
+  }
+  if (baseline.artifactSha256 !== sha256(canonicalJson({ files: baseline.files }))) {
+    throw new Error('Production baseline artifact hash does not match its file list');
+  }
+  if (expectedSha && baseline.sourceSha !== expectedSha) {
+    throw new Error(`Production baseline SHA mismatch: expected ${expectedSha}, baseline ${baseline.sourceSha}`);
+  }
+  const problems = diffHashes(baseline.files, liveProduction);
+  if (problems.length) {
+    throw new Error(`Production baseline mismatch (${problems.length}): ${problems.slice(0, 5).join(', ')}`);
+  }
+}
+
+/**
+ * A rollback may only replay an approved, frozen deployment: the prior manifest
+ * must record that SHA and approval, and the frozen dist must reproduce the
+ * recorded artifact hashes byte for byte.
+ */
+export function verifyRollback({ manifest, channel, sourceSha, distProduction }) {
+  if (!manifest || manifest.kind !== MANIFEST_VERSION) {
+    throw new Error('Rollback manifest is missing or invalid');
+  }
+  const record = manifest.channels?.[channel];
+  if (!record || record.state !== 'DEPLOYED') {
+    throw new Error(`Rollback refused: ${channel} has no deployed baseline`);
+  }
+  if (record.sourceSha !== sourceSha) {
+    throw new Error(`Rollback SHA ${sourceSha} does not match recorded ${record.sourceSha}`);
+  }
+  if (record.artifactSha256 !== sha256(canonicalJson({ files: record.files }))) {
+    throw new Error('Rollback manifest artifact hash is invalid');
+  }
+  const approved = (manifest.deployments ?? [])
+    .filter((item) => item.channel === channel && item.sourceSha === sourceSha && item.approvalReference)
+    .at(-1);
+  if (!approved) throw new Error('Rollback refused: no approved deployment record for this SHA');
+  const expected = channel === BETA
+    ? Object.fromEntries(Object.entries(distProduction).map(([file, hash]) => [`${BETA}/${file}`, hash]))
+    : distProduction;
+  const problems = diffHashes(record.files, expected);
+  if (problems.length) {
+    throw new Error(`Rollback artifact does not match the approved deployment (${problems.slice(0, 5).join(', ')})`);
+  }
+  return { approvalReference: approved.approvalReference, record };
+}
+
 export async function readManifest(root) {
   try {
     return JSON.parse(await readFile(path.join(root, SITE_MANIFEST), 'utf8'));
@@ -169,10 +251,15 @@ export async function assembleSite({
   sourceSha,
   approvalReference,
   ciRunId,
+  priorApproval = '',
+  priorRun = '',
   now = new Date().toISOString(),
 }) {
   const allowed = ['beta-deploy', 'beta-remove', 'production-deploy', 'production-rollback', 'beta-rollback'];
   if (!allowed.includes(action)) throw new Error(`Unknown deployment action: ${action}`);
+  if (action.endsWith('-rollback') && !priorApproval) {
+    throw new Error('Rollback requires a prior approved deployment manifest');
+  }
   const channel = action.startsWith('beta-') ? BETA : PRODUCTION;
 
   await rm(outDir, { recursive: true, force: true });
@@ -213,7 +300,16 @@ export async function assembleSite({
 
   manifest.deployments = [
     ...(previous.deployments ?? []),
-    { action, channel, sourceSha, approvalReference, ciRunId, deployedAt: now },
+    {
+      action,
+      channel,
+      sourceSha,
+      approvalReference,
+      ciRunId,
+      priorApproval: priorApproval || null,
+      priorRun: priorRun || null,
+      deployedAt: now,
+    },
   ].slice(-20);
 
   await mkdir(path.join(outDir, META_DIR, 'manifests'), { recursive: true });
@@ -274,7 +370,13 @@ async function getText(url) {
  * The first capture (no site-manifest.json yet) discovers files from the HTML,
  * CSS, web manifest and the known dynamic imports.
  */
-export async function captureSite({ baseUrl, outDir, extraPaths = ['vendor/mermaid.min.js'] }) {
+export async function captureSite({
+  baseUrl,
+  outDir,
+  extraPaths = ['vendor/mermaid.min.js'],
+  baseline = null,
+  expectSha = '',
+}) {
   const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   await rm(outDir, { recursive: true, force: true });
   await mkdir(outDir, { recursive: true });
@@ -286,6 +388,7 @@ export async function captureSite({ baseUrl, outDir, extraPaths = ['vendor/merma
   };
 
   const liveManifest = await getText(new URL(SITE_MANIFEST, base).href);
+  let manifest;
   if (liveManifest) {
     const parsed = JSON.parse(liveManifest.text);
     await write(SITE_MANIFEST, `${JSON.stringify(parsed, null, 2)}\n`);
@@ -301,34 +404,43 @@ export async function captureSite({ baseUrl, outDir, extraPaths = ['vendor/merma
       }
     }
     await verifyBaseline(outDir, parsed);
-    return { manifest: parsed, files: await listFiles(outDir) };
-  }
-
-  const queue = ['index.html', ...extraPaths];
-  const seen = new Set();
-  while (queue.length) {
-    const relative = safeRelative(queue.shift());
-    if (seen.has(relative)) continue;
-    seen.add(relative);
-    const response = await fetch(new URL(relative, base), { redirect: 'follow' });
-    if (!response.ok) throw new Error(`Live file missing: ${relative} (${response.status})`);
-    const body = Buffer.from(await response.arrayBuffer());
-    await write(relative, body);
-    const extension = path.extname(relative).toLowerCase();
-    const kind = extension === '.html' ? 'html' : extension === '.css' ? 'css' : extension === '.json' ? 'json' : null;
-    if (!kind) continue;
-    const text = body.toString('utf8');
-    for (const pathname of discoverPaths(text, new URL(relative, base).href, base, kind)) {
-      queue.push(relativeSitePath(pathname, base));
+    manifest = parsed;
+  } else {
+    const queue = ['index.html', ...extraPaths];
+    const seen = new Set();
+    while (queue.length) {
+      const relative = safeRelative(queue.shift());
+      if (seen.has(relative)) continue;
+      seen.add(relative);
+      const response = await fetch(new URL(relative, base), { redirect: 'follow' });
+      if (!response.ok) throw new Error(`Live file missing: ${relative} (${response.status})`);
+      const body = Buffer.from(await response.arrayBuffer());
+      await write(relative, body);
+      const extension = path.extname(relative).toLowerCase();
+      const kind = extension === '.html' ? 'html' : extension === '.css' ? 'css' : extension === '.json' ? 'json' : null;
+      if (!kind) continue;
+      const text = body.toString('utf8');
+      for (const pathname of discoverPaths(text, new URL(relative, base).href, base, kind)) {
+        queue.push(relativeSitePath(pathname, base));
+      }
     }
+
+    const files = await snapshot(outDir);
+    manifest = emptyManifest(new Date().toISOString());
+    manifest.channels[PRODUCTION] = channelRecord('DEPLOYED', baseline?.sourceSha ?? null, files.production, {
+      deployedAt: new Date().toISOString(),
+      note: 'captured live baseline',
+    });
   }
 
-  const files = await snapshot(outDir);
-  const manifest = emptyManifest(new Date().toISOString());
-  manifest.channels[PRODUCTION] = channelRecord('DEPLOYED', null, files.production, {
-    deployedAt: new Date().toISOString(),
-    note: 'captured live baseline',
-  });
+  if (baseline) {
+    const record = manifest.channels[PRODUCTION];
+    if (record?.state === 'DEPLOYED' && record.sourceSha && record.sourceSha !== baseline.sourceSha) {
+      throw new Error(`Production baseline SHA mismatch: live deployment ${record.sourceSha}, baseline ${baseline.sourceSha}`);
+    }
+    verifyProductionBaseline(baseline, (await snapshot(outDir)).production, expectSha);
+    if (record?.state === 'DEPLOYED' && !record.sourceSha) record.sourceSha = baseline.sourceSha;
+  }
   await write(SITE_MANIFEST, `${JSON.stringify(manifest, null, 2)}\n`);
   return { manifest, files: await listFiles(outDir) };
 }
@@ -402,8 +514,30 @@ async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const args = parseArgs(rest);
   if (command === 'capture') {
-    const result = await captureSite({ baseUrl: args.base, outDir: args.out });
+    const baseline = args.baseline ? await readProductionBaseline(args.baseline) : null;
+    const result = await captureSite({
+      baseUrl: args.base,
+      outDir: args.out,
+      baseline,
+      expectSha: args['expect-sha'] ?? '',
+    });
     console.log(`captured ${result.files.length} files from ${args.base}`);
+  } else if (command === 'baseline') {
+    const snap = await snapshot(args.site);
+    const baseline = productionBaseline(snap.production, args.sha, new Date().toISOString());
+    await writeFile(args.out, `${JSON.stringify(baseline, null, 2)}\n`);
+    console.log(`baseline ${Object.keys(baseline.files).length} files at ${args.sha} (${baseline.artifactSha256})`);
+  } else if (command === 'rollback-check') {
+    const manifest = JSON.parse(await readFile(args.manifest, 'utf8'));
+    const snap = await snapshot(args.dist);
+    const { approvalReference } = verifyRollback({
+      manifest,
+      channel: args.channel,
+      sourceSha: args.sha,
+      distProduction: snap.production,
+    });
+    if (args.print === 'approval') console.log(approvalReference);
+    else console.log(`rollback evidence verified for ${args.channel} at ${args.sha} (${approvalReference})`);
   } else if (command === 'assemble') {
     const result = await assembleSite({
       action: args.action,
@@ -413,6 +547,8 @@ async function main() {
       sourceSha: args.sha,
       approvalReference: args.approval,
       ciRunId: args.ci,
+      priorApproval: args['prior-approval'] ?? '',
+      priorRun: args['prior-run'] ?? '',
       now: args.now,
     });
     console.log(`${args.action}: ${result.channel} ${Object.keys(result.files).length} files, artifact ${result.manifest.channels[result.channel].artifactSha256}`);
@@ -421,7 +557,7 @@ async function main() {
     await fetchWithRetry(() => verifyLive({ baseUrl: args.base, expectedManifest: expected }), Number(args.attempts ?? 12), Number(args.delay ?? 5000));
     console.log(`verified ${args.base} against ${args.manifest}`);
   } else {
-    throw new Error(`Usage: site.mjs capture|assemble|verify ...`);
+    throw new Error(`Usage: site.mjs capture|baseline|rollback-check|assemble|verify ...`);
   }
 }
 
