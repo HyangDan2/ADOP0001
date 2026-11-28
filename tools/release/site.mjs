@@ -504,8 +504,13 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     if (!argv[index].startsWith('--')) continue;
     const key = argv[index].slice(2);
-    const value = argv[index + 1] && !argv[index + 1].startsWith('--') ? argv[(index += 1)] : 'true';
-    args[key] = value;
+    const next = argv[index + 1];
+    // An explicitly empty value (`--prior-approval ""`) must stay empty, not "true".
+    if (typeof next === 'string' && !next.startsWith('--')) {
+      args[key] = argv[(index += 1)];
+    } else {
+      args[key] = 'true';
+    }
   }
   return args;
 }
