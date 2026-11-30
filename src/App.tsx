@@ -41,6 +41,9 @@ function initialTheme(): Theme {
 /** WO-UAT-01 §3: the drawer starts closed on first entry. */
 function initialDrawer(): boolean {
   try {
+    // Below the desktop breakpoint the drawer is an overlay, so a state restored
+    // from a wider window would cover the panes until it is dismissed.
+    if (window.innerWidth < 1024) return false;
     return localStorage.getItem(DRAWER_KEY) === 'open';
   } catch {
     /* storage unavailable */
