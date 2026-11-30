@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Emblem } from './components/Emblem';
 import { InfoModal, type InfoTab } from './components/InfoModal';
 import { FewShotModal } from './components/FewShotModal';
+import { PromptModal } from './components/PromptModal';
+import { ShellActionsContext } from './lib/shellActions';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import { StatusDropdown } from './components/StatusDropdown';
 import { ConnectionSettingsModal } from './components/ConnectionSettingsModal';
@@ -57,6 +59,8 @@ export default function App() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoTab, setInfoTab] = useState<InfoTab>('overview');
   const [fewShotOpen, setFewShotOpen] = useState(false);
+  /** WO-UAT-02 §5: which tool's prompt settings are open, `null` when closed. */
+  const [promptTool, setPromptTool] = useState<ToolId | null>(null);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [artifactWorkspaceOpen, setArtifactWorkspaceOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
@@ -129,6 +133,7 @@ export default function App() {
         setMenuOpen(false);
         setInfoOpen(false);
         setFewShotOpen(false);
+        setPromptTool(null);
         setConnectionOpen(false);
         setArtifactWorkspaceOpen(false);
         setProjectOpen(false);
@@ -218,6 +223,9 @@ export default function App() {
     setInfoOpen(true);
   };
 
+  const shellActions = useMemo(() => ({ openPrompt: (id: ToolId) => setPromptTool(id) }), []);
+  const promptMeta = promptTool ? TOOLS.find((item) => item.id === promptTool) : undefined;
+
   return (
     <div className={`app-shell ${drawerOpen ? 'drawer-open' : 'drawer-closed'}`}>
       <header className="topbar">
@@ -290,30 +298,32 @@ export default function App() {
                 ))}
                 <div className="menu-sep" />
                 <div className="menu-group">表示</div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setTheme(theme === 'dark' ? 'light' : 'dark');
-                  }}
-                  data-testid="theme-toggle"
-                >
+                <div className="menu-row">
                   <span className="menu-jp">テーマ</span>
-                  <span>{theme === 'dark' ? 'Mist Pine（ライト）に切り替え' : 'Deep Cedar（ダーク）に切り替え'}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    openInfo('prompt');
-                  }}
-                  data-testid="prompt-open"
-                >
-                  <span className="menu-jp">プロンプト</span>
-                  <span>プロンプト · Few-shot例を開く</span>
-                </button>
+                  <span>{theme === 'dark' ? 'Deep Cedar' : 'Mist Pine'}</span>
+                  <button
+                    type="button"
+                    className="theme-switch"
+                    role="switch"
+                    aria-checked={theme === 'light'}
+                    aria-label={theme === 'dark' ? 'Mist Pine（ライト）に切り替え' : 'Deep Cedar（ダーク）に切り替え'}
+                    title={theme === 'dark' ? 'Mist Pine（ライト）に切り替え' : 'Deep Cedar（ダーク）に切り替え'}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setTheme(theme === 'dark' ? 'light' : 'dark');
+                    }}
+                    data-testid="theme-toggle"
+                  >
+                    <svg className="theme-switch-icon moon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M20 14.2A8.4 8.4 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2Z" />
+                    </svg>
+                    <svg className="theme-switch-icon sun" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="4.2" />
+                      <path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" />
+                    </svg>
+                    <span className="theme-switch-knob" aria-hidden="true" />
+                  </button>
+                </div>
                 <button
                   type="button"
                   role="menuitem"
@@ -338,7 +348,7 @@ export default function App() {
                   data-testid="help-button"
                 >
                   <span className="menu-jp">情報</span>
-                  <span>概要 · プロンプト · About</span>
+                  <span>概要 · About</span>
                 </button>
                 <div className="menu-sep" />
                 <div className="menu-group">AI</div>
@@ -355,31 +365,9 @@ export default function App() {
                   <span>AI 接続設定</span>
                 </button>
                 <div className="menu-sep" />
+                {/* WO-UAT-02 §1: the artifact workspace and project analysis are reachable
+                    from the drawer only, so the menu no longer duplicates those entries. */}
                 <div className="menu-group">作業データ</div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setArtifactWorkspaceOpen(true);
-                  }}
-                  data-testid="artifact-workspace-open"
-                >
-                  <span className="menu-jp">成果物</span>
-                  <span>成果物ワークスペース</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setProjectOpen(true);
-                  }}
-                  data-testid="project-intelligence-open"
-                >
-                  <span className="menu-jp">解析</span>
-                  <span>プロジェクト分析</span>
-                </button>
                 <button type="button" role="menuitem" onClick={() => void resetDrafts()} disabled={resetBusy} data-testid="reset-drafts">
                   <span className="menu-jp">初期化</span>
                   <span>{resetBusy ? '初期化しています…' : resetError ? '下書きの破棄を再試行' : '下書きをすべて破棄'}</span>
@@ -427,18 +415,20 @@ export default function App() {
         />
 
         <main className="workspace" key={`${tool.id}:${draftEpoch}`}>
-          {body}
+          <ShellActionsContext.Provider value={shellActions}>{body}</ShellActionsContext.Provider>
         </main>
       </div>
 
       {infoOpen ? (
-        <InfoModal
-          tool={tool}
-          initialTab={infoTab}
+        <InfoModal tool={tool} initialTab={infoTab} onClose={() => setInfoOpen(false)} />
+      ) : null}
+      {promptMeta ? (
+        <PromptModal
+          tool={promptMeta}
           fewShotVersion={fewShotVersion}
           onOpenFewShotManager={() => setFewShotOpen(true)}
           onFewShotChanged={refreshCounts}
-          onClose={() => setInfoOpen(false)}
+          onClose={() => setPromptTool(null)}
         />
       ) : null}
       {fewShotOpen ? (

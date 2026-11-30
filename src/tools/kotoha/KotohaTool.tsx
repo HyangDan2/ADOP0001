@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyHint, LineEditor, ToolPane, WorkspacePanes } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
+import { SourcePaneActions } from '../../components/SourcePaneActions';
 import { EngineDiagnostics } from '../../components/EngineDiagnostics';
 import { DOCX_FILE_ACCEPT } from '../../lib/fileKinds';
 import { takeFileInput } from '../../lib/fileInput';
@@ -127,6 +128,156 @@ function warningSummary(warnings: LossWarning[]): string {
   return `原本のまま保持する箇所 ${total} 件`;
 }
 
+/** The structural blocks a round trip is compared on (WO-UAT-02 §6.3). */
+interface MarkdownShape {
+  headings: number;
+  paragraphs: number;
+  listItems: number;
+  tables: number;
+  codeBlocks: number;
+  markers: number;
+}
+
+const SHAPE_ROWS: [keyof MarkdownShape, string][] = [
+  ['headings', '見出し'],
+  ['paragraphs', '本文段落'],
+  ['listItems', 'リスト項目'],
+  ['tables', '表'],
+  ['codeBlocks', 'コードブロック'],
+  ['markers', '原本保持マーカー'],
+];
+
+/**
+ * Counts the blocks Markdown can represent, without assuming a converter: a
+ * round trip is compared block by block instead of byte for byte, because a
+ * re-imported document legitimately differs in spacing and markers.
+ */
+function markdownShape(text: string): MarkdownShape {
+  const shape: MarkdownShape = { headings: 0, paragraphs: 0, listItems: 0, tables: 0, codeBlocks: 0, markers: 0 };
+  let inCode = false;
+  let inParagraph = false;
+  let inTable = false;
+  for (const line of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      if (!inCode) shape.codeBlocks += 1;
+      inCode = !inCode;
+      inParagraph = false;
+      inTable = false;
+      continue;
+    }
+    if (inCode) continue;
+    if (/^\s*<!--\s*kotoha:(?:preserved|list)\b/.test(line)) {
+      shape.markers += 1;
+      inParagraph = false;
+      inTable = false;
+      continue;
+    }
+    if (/^#{1,6}\s+\S/.test(line)) {
+      shape.headings += 1;
+      inParagraph = false;
+      inTable = false;
+      continue;
+    }
+    if (line.trimStart().startsWith('|')) {
+      if (!inTable) shape.tables += 1;
+      inTable = true;
+      inParagraph = false;
+      continue;
+    }
+    inTable = false;
+    if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) {
+      shape.listItems += 1;
+      inParagraph = false;
+      continue;
+    }
+    if (line.trim()) {
+      if (!inParagraph) shape.paragraphs += 1;
+      inParagraph = true;
+    } else {
+      inParagraph = false;
+    }
+  }
+  return shape;
+}
+
+interface RoundTripCheck {
+  fromName: string;
+  toName: string;
+  at: string;
+  before: MarkdownShape;
+  after: MarkdownShape;
+}
+
+function roundTripDiff(check: RoundTripCheck): (typeof SHAPE_ROWS)[number][] {
+  return SHAPE_ROWS.filter(([key]) => check.before[key] !== check.after[key]);
+}
+
+/** Re-import detection tolerates the ` (1)` suffix a browser appends to a repeat download. */
+function normalizedDocxName(name: string): string {
+  return name.replace(/\.docx$/i, '').replace(/\s*\(\d+\)$/, '').trim().toLowerCase();
+}
+
+/**
+ * WO-UAT-02 §6.3: the round trip is reported block by block. Equal counts are
+ * not promised — a marker-only block and unsupported formatting legitimately
+ * come back differently — so every difference is listed instead of hidden.
+ */
+function RoundTripCheckPanel({ check, onDismiss }: { check: RoundTripCheck; onDismiss: () => void }) {
+  const diff = roundTripDiff(check);
+  return (
+    <div className="roundtrip-check" data-testid="kotoha-roundtrip-check">
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <strong>往復チェック</strong>
+        <span className="badge soft" data-testid="kotoha-roundtrip-summary">
+          {diff.length === 0 ? 'すべてのブロックが一致' : `差異 ${diff.length} 項目`}
+        </span>
+      </div>
+      <p>
+        {check.fromName} を再構築 → {check.toName} を読み戻した比較です（{check.at}）。
+      </p>
+      <div className="table-scroll">
+        <table className="grid">
+          <thead>
+            <tr>
+              <th>ブロック</th>
+              <th>変換前</th>
+              <th>再取り込み後</th>
+              <th>差</th>
+            </tr>
+          </thead>
+          <tbody>
+            {SHAPE_ROWS.map(([key, label]) => {
+              const before = check.before[key];
+              const after = check.after[key];
+              const delta = after - before;
+              return (
+                <tr key={key}>
+                  <td>{label}</td>
+                  <td>{before}</td>
+                  <td>{after}</td>
+                  <td className={delta === 0 ? 'same' : 'diff'} data-testid={`kotoha-roundtrip-${key}`}>
+                    {delta === 0 ? '一致' : `${delta > 0 ? '+' : ''}${delta}`}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {diff.length ? (
+        <p>差異は書式の違い、または Markdown で表せない要素です。該当は「制限事項」と MD プレビューの原本保持マーカーで確認できます。</p>
+      ) : (
+        <p>この文書のブロック構成は往復で変化していません。</p>
+      )}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className="btn btn-sm" onClick={onDismiss} data-testid="kotoha-roundtrip-dismiss">
+          閉じる
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function KotohaTool() {
   const [document, setDocument] = useState<{ bundle: KotohaBundle; markdown: string } | null>(null);
   const [markdown, setMarkdown] = useState('');
@@ -150,6 +301,9 @@ export function KotohaTool() {
    * while the modal announced a fresh one.
    */
   const [docxSource, setDocxSource] = useState<{ markdown: string; attributes: string } | null>(null);
+  /** WO-UAT-02 §6.3: the Markdown a rebuild produced a .docx from, until that file comes back. */
+  const [rebuiltFrom, setRebuiltFrom] = useState<{ markdown: string; fileName: string } | null>(null);
+  const [roundTrip, setRoundTrip] = useState<RoundTripCheck | null>(null);
   /** Guards the async draft restore: a user action always wins over a late load. */
   const userTouched = useRef(false);
   /** A reset or adoption invalidates autosaves scheduled for an older document. */
@@ -212,6 +366,25 @@ export function KotohaTool() {
     const adoption = adoptionEpoch.current + 1;
     adoptionEpoch.current = adoption;
     documentEpoch.current += 1;
+    // The document that comes back from a .docx the pane itself built is
+    // compared block by block (WO-UAT-02 §6.3). A difference is reported, never
+    // treated as a failure: spacing and markers legitimately change. Any other
+    // file only clears the baseline, so two unrelated documents are never
+    // presented as a round trip.
+    if (outputValue.action === 'decompose' && rebuiltFrom) {
+      const sameFile = normalizedDocxName(rebuiltFrom.fileName) === normalizedDocxName(outputValue.fileName);
+      if (sameFile) {
+        setTab('inspector');
+        setRoundTrip({
+          fromName: rebuiltFrom.fileName,
+          toName: outputValue.fileName,
+          at: new Date().toLocaleString('ja-JP'),
+          before: markdownShape(rebuiltFrom.markdown),
+          after: markdownShape(outputValue.markdown),
+        });
+      }
+      setRebuiltFrom(null);
+    }
     setDocument({ bundle: outputValue.bundle, markdown: outputValue.markdown });
     setMarkdown(outputValue.markdown);
     setAttributes(outputValue.bundle.attributes);
@@ -442,6 +615,7 @@ export function KotohaTool() {
       setAttributes(result.output.bundle.attributes);
       setDocument({ bundle: result.output.bundle, markdown: runMarkdown });
       setDocxSource({ markdown: runMarkdown, attributes: attributeSignature(result.output.bundle.attributes) });
+      setRebuiltFrom({ markdown: runMarkdown, fileName: result.output.fileName });
       const saved = await saveDocumentSnapshot({
         markdown: runMarkdown,
         attributes: result.output.bundle.attributes,
@@ -459,7 +633,7 @@ export function KotohaTool() {
           inputRevision: documentEpoch.current,
           isCurrent,
         });
-        artifactDocx.capture({
+        const docxCaptured = artifactDocx.capture({
           contents: kotohaDocxContents(result.output),
           sourceName: result.output.fileName,
           inputRevision: documentEpoch.current,
@@ -477,6 +651,11 @@ export function KotohaTool() {
           },
           isCurrent,
         });
+        // The run stays busy until the revisions are registered: the export guard compares
+        // the download against the stored revision, so a capture still in flight would make
+        // it refuse a conversion the user only just completed (§6.2 convert → download).
+        await Promise.all([markdownCaptured, docxCaptured]);
+        if (!request.isCurrent() || resetEpoch !== kotohaResetEpoch()) return;
       }
       if (saved.storage === 'memory') setStorage('下書きを保存できませんでした（メモリのみ）');
       if (download) {
@@ -497,8 +676,37 @@ export function KotohaTool() {
 
   useOpenedFile('kotoha', (opened) => {
     if (/\.docx$/i.test(opened.name)) void loadDocx(opened.file);
+    else if (/\.(?:md|markdown|txt)$/i.test(opened.name)) void loadMarkdown(opened.file);
     else void loadBundleFile(opened.file);
   });
+
+  /**
+   * WO-UAT-02 §6.2: a Markdown body can be loaded on its own, but the style
+   * bundle always comes from a .docx or a .kotoha.json — the engine has no
+   * blank template, so a pane without a document says so instead of inventing
+   * one.
+   */
+  const loadMarkdown = async (file: File) => {
+    if (!document || !attributes) {
+      setError('Markdown を取り込むには、先に .docx か .kotoha.json を読み込んでスタイル基準を決めてください。');
+      return;
+    }
+    const bundle = document.bundle;
+    userTouched.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const text = await file.text();
+      beginEdit();
+      setMarkdown(text);
+      setDocument({ bundle, markdown: text });
+      showToast(`${file.name} を本文として取り込みました（スタイルバンドルはそのまま）`);
+    } catch (cause) {
+      setError(explainError(cause, 'Markdown を読み込めませんでした。'));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const markdownBinding = {
     slot: ARTIFACT_SLOTS.kotohaMarkdown,
@@ -566,6 +774,8 @@ export function KotohaTool() {
       ],
       (bytes, name) => downloadBlob(name, bytes, DOCX_CONTENT_TYPE),
     );
+    // The file that just left the browser is the one a round trip starts from.
+    setRebuiltFrom({ markdown: docxSource?.markdown ?? markdown, fileName });
   };
 
   /** Export always merges the inspector's current values into the bundle (KOT-003). */
@@ -619,6 +829,8 @@ export function KotohaTool() {
     setPending(null);
     setRestored(null);
     setDocxSource(null);
+    setRebuiltFrom(null);
+    setRoundTrip(null);
     setError(null);
     setDiagnostics([]);
     setStorage('未保存');
@@ -683,6 +895,7 @@ export function KotohaTool() {
           testId="pane-kotoha-document"
           actions={
             <>
+              <SourcePaneActions toolId="kotoha" />
               <label className="btn btn-sm">
                 ファイルを開く
                 <input
@@ -696,6 +909,19 @@ export function KotohaTool() {
                     // still fires a change event.
                     const file = takeFileInput(event);
                     if (file) void loadDocx(file);
+                  }}
+                />
+              </label>
+              <label className="btn btn-sm" title="現在のスタイルバンドルに本文だけ差し替えます">
+                Markdown を取り込み
+                <input
+                  type="file"
+                  accept=".md,.markdown,.txt"
+                  style={{ display: 'none' }}
+                  data-testid="kotoha-md-file"
+                  onChange={(event) => {
+                    const file = takeFileInput(event);
+                    if (file) void loadMarkdown(file);
                   }}
                 />
               </label>
@@ -726,6 +952,7 @@ export function KotohaTool() {
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <EmptyHint title="サンプルか、お手元の .docx から始めましょう">
                 琴葉は文書を Markdown に分解しながら、テンプレートをスタイルバンドルとして保持します。
+                Markdown だけを取り込んで本文を差し替えることもできますが、スタイル基準となる .docx または .kotoha.json を先に読み込む必要があります。
               </EmptyHint>
               {restored ? (
                 <p style={{ color: 'var(--muted)', fontSize: 12, textAlign: 'center' }}>
@@ -755,8 +982,11 @@ export function KotohaTool() {
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
               <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => void rebuild(true)} disabled={busy || !attributesReady} data-testid="kotoha-rebuild">
-                  {busy ? <span className="spinner" /> : null} .docx を再構築
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => void rebuild(false)} disabled={busy || !attributesReady} data-testid="kotoha-convert" title="現在の内容から .docx を作り、成果物として保存します（ダウンロードは .docx をダウンロード ボタン）">
+                  {busy ? <span className="spinner" /> : null} .docx に変換
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => void rebuild(true)} disabled={busy || !attributesReady} data-testid="kotoha-rebuild" title="変換してそのまま .docx をダウンロードします">
+                  .docx を再構築
                 </button>
                 <button type="button" className="btn btn-sm" onClick={() => exportBundle()} data-testid="kotoha-export-bundle">
                   .kotoha.json を出力
@@ -768,6 +998,11 @@ export function KotohaTool() {
                   破棄
                 </button>
               </div>
+              {!output ? (
+                <p className="save-state" data-testid="kotoha-convert-hint" style={{ padding: '6px 12px', borderBottom: '1px solid var(--border)' }}>
+                  編集した本文は、まだ成果物に保存されていません。「.docx に変換」を実行すると Markdown と .docx が両方保存され、ダウンロードできるようになります。
+                </p>
+              ) : null}
               {warnings.length ? (
                 <div
                   data-testid="kotoha-warning-banner"
@@ -972,6 +1207,8 @@ export function KotohaTool() {
                     <button
                       type="button"
                       className="btn btn-sm"
+                      disabled={busy}
+                      title={busy ? '変換が終了したらダウンロードできます' : 'いま画面にある成果物を書き出します'}
                       onClick={() => void writeDocx(output.fileName)}
                       data-testid="kotoha-download"
                     >
@@ -979,6 +1216,7 @@ export function KotohaTool() {
                     </button>
                   </div>
                 ) : null}
+                {roundTrip ? <RoundTripCheckPanel check={roundTrip} onDismiss={() => setRoundTrip(null)} /> : null}
                 {error ? <p style={{ color: 'var(--danger)', fontSize: 12.5 }}>{error}</p> : null}
               </div>
             ) : null}
@@ -1127,7 +1365,7 @@ export function KotohaTool() {
           toolLabel="Docx↔MD往復（琴葉）"
           defaultBase={document.bundle.fileName.replace(/\.docx$/i, '') || 'document'}
           onClose={() => setExportOpen(false)}
-          note=".docx は「.docx を再構築」を実行したあとの最新結果を書き出します。"
+          note=".docx は「.docx に変換」を実行したあとの最新結果を書き出します。"
           formats={[
             {
               id: 'docx',

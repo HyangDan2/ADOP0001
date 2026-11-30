@@ -1,31 +1,21 @@
 import { useEffect, useState } from 'react';
 import type { ToolMeta } from '../adapters/registry';
 import { TOOLS } from '../adapters/registry';
-import { PromptPane } from './PromptPane';
 import { BUILD_CHANNEL, BUILD_COMMIT, BUILD_TIME, BUILD_VERSION, IS_BETA_BUILD } from '../lib/channel';
 
-export type InfoTab = 'overview' | 'prompt' | 'about';
+export type InfoTab = 'overview' | 'about';
 
 const TABS: { id: InfoTab; label: string }[] = [
   { id: 'overview', label: '概要' },
-  { id: 'prompt', label: 'プロンプト' },
   { id: 'about', label: 'About' },
 ];
 
 /**
  * WO-UAT-01 §4 — one information modal that consolidates the old hero
- * introduction, the footer details and the prompt / few-shot settings.
- * The prompt tab hosts the unchanged PromptPane, so editing behaviour and
- * stored settings are exactly as they were in the main-screen pane.
+ * introduction and the footer details. WO-UAT-02 §5 moved the prompt settings
+ * out of it into the per-tool prompt modal, so the duplicate entry is gone.
  */
-export function InfoModal(props: {
-  tool: ToolMeta;
-  initialTab?: InfoTab;
-  fewShotVersion: number;
-  onOpenFewShotManager: () => void;
-  onFewShotChanged: () => void;
-  onClose: () => void;
-}) {
+export function InfoModal(props: { tool: ToolMeta; initialTab?: InfoTab; onClose: () => void }) {
   const [tab, setTab] = useState<InfoTab>(props.initialTab ?? 'overview');
 
   useEffect(() => {
@@ -103,7 +93,7 @@ export function InfoModal(props: {
 
             <h3>プロンプト · Few-shot例</h3>
             <ul>
-              <li>この画面の「プロンプト」タブで、このツールへの追加指示と Few-shot 例を管理します。指示はこの端末に保存されます。</li>
+              <li>各ツールのソース入力欄にある「プロンプト」ボタンで、このツールへの追加指示と Few-shot 例を管理します。指示はこの端末に保存されます。</li>
               <li>入力ファイルと出力ファイルを1組にして保存するか、出力だけの参照例として保存できます。トークン数は概算で表示します。</li>
               <li>「プロンプト合成プレビュー」では、オプションBで送信される組み立て（システム指示 → 追加指示 → 有効な例 → 対象ソース）を確認できます。現在は<strong>ローカル保存のみ・送信なし</strong>です。</li>
               <li>例の一式は <code>.fewshot.json</code> として書き出し・読み込みできます。</li>
@@ -132,17 +122,6 @@ export function InfoModal(props: {
               将来のハイブリッド AI モード（オプションB）はリクエストごとの明示的な同意を前提とし、有効な例だけを秘匿情報の伏字とトークン上限つきで送信します。
               詳しくは <code>ARCHITECTURE.md</code> に記載しています。
             </p>
-          </div>
-        ) : null}
-
-        {tab === 'prompt' ? (
-          <div className="modal-body info-prompt" role="tabpanel" data-testid="info-prompt">
-            <PromptPane
-              tool={props.tool}
-              version={props.fewShotVersion}
-              onOpenManager={props.onOpenFewShotManager}
-              onChanged={props.onFewShotChanged}
-            />
           </div>
         ) : null}
 

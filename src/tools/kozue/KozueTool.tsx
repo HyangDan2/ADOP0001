@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyHint, LineEditor, Segmented, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
+import { SourcePaneActions } from '../../components/SourcePaneActions';
 import { CODE_FILE_ACCEPT } from '../../lib/fileKinds';
 import { useOpenedFile } from '../../lib/fileBus';
 import { readSourceFile, takeFileInput } from '../../lib/fileInput';
@@ -307,6 +308,12 @@ export function KozueTool() {
           testId="pane-kozue-input"
           actions={
             <>
+              <SourcePaneActions
+                toolId="kozue"
+                fileName={fileName}
+                source={source}
+                onFileName={setFileName}
+              />
               <label className="btn btn-sm" data-testid="kozue-open">
                 ファイルを開く
                 <input
@@ -327,6 +334,9 @@ export function KozueTool() {
           foot={<><span>{fileName}</span><span>{busy ? '解析中…' : `${elapsed} ms`}</span></>}
         >
           <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
+            {/* WO-UAT-02 §4: the language lives in the pane header now, so this row
+                is labelled for what it actually does — it loads an example. */}
+            <span className="pane-sublabel">サンプル</span>
             {SAMPLE_BY_EXT.map((sample) => (
               <button
                 key={sample.fileName}

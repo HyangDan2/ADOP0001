@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import { openProjectIntelligence } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(HERE, '../../.playwright-artifacts/g7');
@@ -76,8 +77,8 @@ test('G6-RES-004: Mermaid is not requested until the diagram view opens, then lo
 test('WO-G7-02: all six tools produce a project bundle from the imported ZIP', async ({ page }) => {
   await fs.mkdir(OUT, { recursive: true });
   await page.goto('/');
-  await page.getByLabel('メニューを開く').click();
-  await page.getByTestId('project-intelligence-open').click();
+  // WO-UAT-02 §1: project analysis is reached from the drawer only.
+  await openProjectIntelligence(page);
   await page.getByTestId('project-import-zip').setInputFiles({
     name: 'project.zip',
     mimeType: 'application/zip',

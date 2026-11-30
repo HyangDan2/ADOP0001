@@ -166,6 +166,10 @@ button { font-family: inherit; color: inherit; }
   right: 0;
   top: 40px;
   min-width: 232px;
+  /* WO-UAT-02 §2: the panel is as wide as its longest one-line label, capped by the
+     viewport so it can never cross the phone edge. */
+  width: max-content;
+  max-width: min(430px, calc(100vw - 16px));
   padding: 6px;
   border-radius: 12px;
   border: 1px solid var(--border-strong);
@@ -183,7 +187,8 @@ button { font-family: inherit; color: inherit; }
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  /* Block-level fill, not width: 100%: a percentage width contributes nothing to
+     the panel's max-content size, which is what §2 asks the width to follow. */
   padding: 8px 10px;
   border: 0;
   border-radius: 8px;
@@ -193,9 +198,57 @@ button { font-family: inherit; color: inherit; }
   text-align: left;
   cursor: pointer;
   text-decoration: none;
+  white-space: nowrap;
 }
+/* Only the description column may give way; the Japanese name stays whole. */
+.menu a > span:last-child, .menu button > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .menu a:hover, .menu button:hover { background: var(--panel-2); text-decoration: none; }
-.menu .menu-jp { font-family: var(--serif); color: var(--accent-2); width: 34px; }
+.menu .menu-jp { font-family: var(--serif); color: var(--accent-2); min-width: 34px; flex: 0 0 auto; }
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.menu-row:hover { background: var(--panel-2); }
+.menu-row > span:nth-child(2) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* WO-UAT-02 §3: the theme menu item became a slide switch. The knob marks the
+   current state and both glyphs stay legible, so the icons are painted over it. */
+.theme-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--panel-3);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.theme-switch[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
+.theme-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease;
+}
+.theme-switch[aria-checked='true'] .theme-switch-knob { transform: translateX(28px); }
+.theme-switch-icon { position: relative; z-index: 1; width: 12px; height: 12px; color: var(--muted); }
+.theme-switch[aria-checked='false'] .moon { color: var(--accent-2); }
+.theme-switch[aria-checked='true'] .sun { color: var(--accent-ink); }
+.theme-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .menu-error { margin: 2px 10px 6px; font-size: 11.5px; line-height: 1.45; color: var(--danger); }
 .menu-sep { height: 1px; background: var(--border); margin: 6px 4px; }
 
@@ -260,6 +313,17 @@ button { font-family: inherit; color: inherit; }
   flex-wrap: wrap;
 }
 .pane-title { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-right: auto; }
+/* WO-UAT-02 §4: one dropdown carries the source language in the pane header. */
+.pane-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.pane-lang-label { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.pane-lang select { max-width: 152px; }
+.pane-sublabel { align-self: center; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); padding-right: 2px; }
 .pane-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 
 .pane-foot {
@@ -491,6 +555,20 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 .save-state { font-size: 11.5px; color: var(--muted); }
 .save-state.ok { color: var(--accent-2); }
 
+/* WO-UAT-02 §6.3: Kotoha reports a round trip block by block in the inspector. */
+.roundtrip-check {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.roundtrip-check strong { font-size: 12.5px; color: var(--ink); }
+.roundtrip-check p { font-size: 11.5px; color: var(--muted); line-height: 1.55; }
+.roundtrip-check td.same { color: var(--accent-2); }
+.roundtrip-check td.diff { color: var(--warn); font-weight: 600; }
+
 /* ---------- checklist ---------- */
 .checklist { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; }
 .check-item { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; }
@@ -558,6 +636,33 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 .modal h3 { margin: 18px 0 6px; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent-2); }
 .modal p, .modal li { color: var(--muted); font-size: 13px; }
 .modal ul { margin: 6px 0; padding-left: 18px; }
+
+/* WO-UAT-02 §1: the artifact workspace and the project analysis open as a sheet
+   that slides out of the drawer edge on a wide screen, so reaching them is not a
+   full-screen takeover of the workspace. Under 1024px they stay the mobile
+   overlay they were before. */
+@media (min-width: 1024px) {
+  .modal-backdrop.sheet-backdrop {
+    align-items: stretch;
+    justify-content: flex-start;
+    padding: 0;
+    background: rgba(4, 10, 7, 0.34);
+    backdrop-filter: none;
+  }
+  .modal.sheet,
+  .modal.sheet.artifact-workspace {
+    width: min(1080px, 72vw);
+    max-height: none;
+    height: 100dvh;
+    border-radius: 0 16px 16px 0;
+    border-left: 1px solid var(--border);
+    animation: sheet-in 180ms ease-out;
+  }
+}
+@keyframes sheet-in {
+  from { transform: translateX(-24px); opacity: 0.5; }
+  to { transform: none; opacity: 1; }
+}
 .modal .modal-close { position: sticky; float: right; top: 0; }
 
 .toast {
@@ -1466,9 +1571,39 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
   overflow: auto;
   padding: 14px 18px 18px;
 }
-.info-prompt { display: flex; }
-.info-prompt .prompt-pane { flex: 1 1 auto; min-height: 420px; border: 0; }
-.info-prompt .prompt-body { overflow: auto; }
+/* ---------- prompt modal (WO-UAT-02 §5) ---------- */
+.prompt-modal {
+  width: min(880px, 96vw);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.prompt-modal-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+.prompt-modal-tool { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.prompt-modal-bar .modal-close { position: static; float: none; margin-left: auto; flex: 0 0 auto; }
+.prompt-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  padding: 14px 18px 18px;
+}
+.prompt-modal-body .prompt-pane { flex: 1 1 auto; min-height: 420px; border: 0; }
+.prompt-modal-body .prompt-body { overflow: auto; }
+@media (max-width: 720px) {
+  .prompt-modal { width: 100%; max-height: 92dvh; }
+  .prompt-modal-body { padding: 10px 12px 12px; }
+  .prompt-modal-body .prompt-pane { min-height: 340px; }
+}
 .about-list { display: grid; gap: 6px; margin: 10px 0 14px; }
 .about-list > div { display: flex; gap: 12px; font-size: 12.5px; }
 .about-list dt { flex: 0 0 88px; color: var(--muted); }

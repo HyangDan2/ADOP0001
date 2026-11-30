@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyHint, LineEditor, Segmented, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
+import { SourcePaneActions } from '../../components/SourcePaneActions';
 import { SPEC_FILE_ACCEPT } from '../../lib/fileKinds';
 import { useOpenedFile } from '../../lib/fileBus';
 import { readSourceFile, takeFileInput } from '../../lib/fileInput';
@@ -341,6 +342,7 @@ export function TakaneTool() {
           testId="pane-takane-spec"
           actions={
             <>
+              <SourcePaneActions toolId="takane" />
               <label className="btn btn-sm" data-testid="takane-open">
                 ファイルを開く
                 <input

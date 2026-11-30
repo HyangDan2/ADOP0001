@@ -10,6 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import { openProjectIntelligence } from '../shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(HERE, '../../../.playwright-artifacts/g4-project');
@@ -30,8 +31,8 @@ async function projectZip(util = UTIL): Promise<Buffer> {
 test('imports a project ZIP, explores symbols and dependencies, and exports the bundle', async ({ page }) => {
   await fs.mkdir(OUT, { recursive: true });
   await page.goto('/');
-  await page.getByLabel('メニューを開く').click();
-  await page.getByTestId('project-intelligence-open').click();
+  // WO-UAT-02 §1: project analysis is reached from the drawer only.
+  await openProjectIntelligence(page);
 
   const panel = page.getByTestId('project-panel');
   await expect(panel).toBeVisible();
@@ -86,8 +87,7 @@ test('imports a project ZIP, explores symbols and dependencies, and exports the 
 test('keeps the project panel usable on a 375px viewport and closes with Escape', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await page.goto('/');
-  await page.getByLabel('メニューを開く').click();
-  await page.getByTestId('project-intelligence-open').click();
+  await openProjectIntelligence(page);
 
   await page.getByTestId('project-import-zip').setInputFiles({
     name: 'project.zip',

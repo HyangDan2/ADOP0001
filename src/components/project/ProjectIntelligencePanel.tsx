@@ -185,13 +185,12 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
   };
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+    <div className="modal-backdrop sheet-backdrop" role="presentation" onClick={onClose}>
       <div
-        className="modal artifact-workspace"
+        className="modal artifact-workspace sheet"
         role="dialog"
         aria-modal="true"
         aria-label="プロジェクト分析"
-        style={{ width: 'min(1100px, 96vw)', maxHeight: '92vh', overflow: 'auto' }}
         onClick={(event) => event.stopPropagation()}
         data-testid="project-panel"
       >

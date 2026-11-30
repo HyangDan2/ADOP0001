@@ -442,14 +442,14 @@ export function ArtifactWorkspace(props: { open: boolean; onClose: () => void })
 
   return (
     <div
-      className="modal-backdrop"
+      className="modal-backdrop sheet-backdrop"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) props.onClose();
       }}
     >
       <div
-        className="modal artifact-workspace"
+        className="modal artifact-workspace sheet"
         role="dialog"
         aria-modal="true"
         aria-label="成果物ワークスペース"

@@ -11,7 +11,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clickMenuItem, openInfoModal, toggleTheme } from './shellAccess';
+import { clickMenuItem, openPromptModal, toggleTheme } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOADS = path.resolve(HERE, '../../../../downloads');
@@ -117,7 +117,7 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
         await noHorizontalOverflow(page);
       }
       // WO-UAT-01: the drawer stays mounted at every width, closed by default;
-      // the prompt settings live in the info modal, not in the main flow.
+      // the prompt settings only exist inside their own modal.
       await expect(page.getByTestId('workspace-drawer')).toHaveCount(1);
       await expect(page.getByTestId('workspace-toggle')).toHaveCount(1);
       await expect(page.getByTestId('workspace-rail')).toBeHidden();
@@ -233,9 +233,8 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     await expect(status).toHaveAttribute('data-state', 'ok');
     await expect(status).toContainText('エラーなし');
     // The few-shot hint states plainly that the static engine ignores the examples.
-    // WO-UAT-01 §4 moved the prompt pane into the unified modal's Prompt tab, so the
-    // hint is read there; the expectation itself is unchanged.
-    await openInfoModal(page, 'prompt');
+    // WO-UAT-02 §5: the prompt pane is opened from the tool's source pane header.
+    await openPromptModal(page, 'haruhi');
     await expect(page.getByTestId('prompt-static-note')).toContainText('適用されません');
   });
 

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clickMenuItem, expectFewShotCount, openDrawer, openInfoModal, toggleTheme } from './shellAccess';
+import { clickMenuItem, expectFewShotCount, openDrawer, openInfoModal, openPromptModal, toggleTheme } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOADS = path.resolve(HERE, '../../../../downloads');
@@ -113,8 +113,8 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await expect(page.getByTestId('status-artifacts')).toContainText('IndexedDB');
     await page.getByTestId('status-dropdown').click();
 
-    // The prompt settings moved into the unified information modal (§4).
-    await openInfoModal(page, 'prompt');
+    // WO-UAT-02 §5: the prompt settings open from the tool's own source pane.
+    await openPromptModal(page, 'shiori');
     const promptPane = page.getByTestId('prompt-pane');
     await expect(promptPane).toBeVisible();
     await expect(promptPane).toContainText('プロンプト · Few-shot例');
@@ -128,7 +128,7 @@ test.describe('HD2Lab Aomatsukan live application', () => {
       expect(attach.y + attach.height / 2).toBeGreaterThan(box.y + box.height / 2);
     }
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('help-modal')).toHaveCount(0);
+    await expect(page.getByTestId('prompt-modal')).toHaveCount(0);
 
     // Drawer push layout: rail left of the split panes, output right of input.
     await openDrawer(page);
@@ -379,15 +379,15 @@ test.describe('HD2Lab Aomatsukan live application', () => {
 
     await page.keyboard.press('Escape');
     await expectFewShotCount(page, '(1)');
-    // The active example appears as a pill in the prompt tab of the info modal.
-    await openInfoModal(page, 'prompt');
+    // The active example appears as a pill in the tool's prompt modal.
+    await openPromptModal(page, 'takane');
     await expect(page.getByTestId('prompt-pills')).toContainText('gpio_emitter_mcu');
     await page.keyboard.press('Escape');
 
     await page.reload();
     await page.waitForTimeout(900);
     await expectFewShotCount(page, '(1)');
-    await openInfoModal(page, 'prompt');
+    await openPromptModal(page, 'takane');
     await expect(page.getByTestId('prompt-pills')).toContainText('gpio_emitter_mcu');
     await page.keyboard.press('Escape');
 

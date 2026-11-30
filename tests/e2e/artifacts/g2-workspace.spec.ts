@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { PREVIEW_ORIGIN } from '../previewOrigin';
+import { openArtifactWorkspace } from '../shellAccess';
 import { dumpArtifactDb, type ArtifactDbDump, type EvaluatorLike } from './helpers/idbDump';
 import { createNetworkLog, type NetworkLog } from './helpers/networkLog';
 
@@ -120,8 +121,8 @@ function sha256File(file: string): string {
 }
 
 async function openWorkspace(page: Page) {
-  await page.getByTestId('kebab-button').click();
-  await page.getByTestId('artifact-workspace-open').click();
+  // WO-UAT-02 §1: the artifact workspace is reached from the drawer only.
+  await openArtifactWorkspace(page);
   await expect(page.getByTestId('artifact-workspace')).toBeVisible();
   await expect(page.getByTestId('artifact-row').first()).toBeVisible();
 }
