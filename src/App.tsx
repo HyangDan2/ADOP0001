@@ -1,17 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Emblem } from './components/Emblem';
-import { HelpModal } from './components/HelpModal';
+import { InfoModal, type InfoTab } from './components/InfoModal';
 import { FewShotModal } from './components/FewShotModal';
-import { PromptPane } from './components/PromptPane';
-import { WorkspacePanel } from './components/WorkspacePanel';
+import { WorkspaceDrawer } from './components/WorkspaceDrawer';
+import { StatusDropdown } from './components/StatusDropdown';
 import { ConnectionSettingsModal } from './components/ConnectionSettingsModal';
 import { TOOLS, toolFromHash, type ToolMeta } from './adapters/registry';
 import type { ToolId } from './adapters/types';
-import { ENGINE_MODE_STATUS, setEngineMode, useEngineMode } from './lib/engineMode';
 import { publishOpenedFile, type OpenedFile } from './lib/fileBus';
 import { activeExampleCounts } from './lib/fewShotStore';
 import { resetAllDrafts } from './lib/drafts';
-import { useMediaQuery } from './lib/useMediaQuery';
 import { ShioriTool } from './tools/shiori/ShioriTool';
 import { YayoiTool } from './tools/yayoi/YayoiTool';
 import { KozueTool } from './tools/kozue/KozueTool';
@@ -22,11 +20,11 @@ import { clearEngineCache } from './engine/core/runner';
 import { TakaneTool } from './tools/takane/TakaneTool';
 import { ArtifactWorkspace } from './components/artifacts/ArtifactWorkspace';
 import { ProjectIntelligencePanel } from './components/project/ProjectIntelligencePanel';
-import { BUILD_COMMIT, BUILD_TIME, BUILD_VERSION, IS_BETA_BUILD, storageKey } from './lib/channel';
+import { IS_BETA_BUILD, storageKey } from './lib/channel';
 
 type Theme = 'dark' | 'light';
 const THEME_KEY = storageKey('adop0001.theme');
-const RAIL_KEY = storageKey('adop0001.workspace.open');
+const DRAWER_KEY = storageKey('adop0001.workspace.drawer');
 
 const ZERO_COUNTS: Record<ToolId, number> = { shiori: 0, yayoi: 0, kozue: 0, haruhi: 0, kotoha: 0, takane: 0 };
 
@@ -40,27 +38,26 @@ function initialTheme(): Theme {
   return 'dark';
 }
 
-function initialRail(): boolean {
+/** WO-UAT-01 §3: the drawer starts closed on first entry. */
+function initialDrawer(): boolean {
   try {
-    const saved = localStorage.getItem(RAIL_KEY);
-    if (saved === 'closed') return false;
+    return localStorage.getItem(DRAWER_KEY) === 'open';
   } catch {
     /* storage unavailable */
   }
-  return true;
+  return false;
 }
 
 export default function App() {
   const [tool, setTool] = useState<ToolMeta>(() => toolFromHash(window.location.hash));
   const [theme, setTheme] = useState<Theme>(initialTheme);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [infoTab, setInfoTab] = useState<InfoTab>('overview');
   const [fewShotOpen, setFewShotOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [artifactWorkspaceOpen, setArtifactWorkspaceOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
-  const [railOpen, setRailOpen] = useState(initialRail);
-  /** WO-11: one engine mode for every tool, remembered as a preference. */
-  const engineMode = useEngineMode();
+  const [drawerOpen, setDrawerOpen] = useState(initialDrawer);
   const [counts, setCounts] = useState<Record<ToolId, number>>(ZERO_COUNTS);
   const [fewShotVersion, setFewShotVersion] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -73,8 +70,6 @@ export default function App() {
   /** Bumped after an explicit draft reset so the open tool re-reads empty storage. */
   const [draftEpoch, setDraftEpoch] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
-  /** The PC studio (rail + prompt pane) only exists on a wide screen (UI-002). */
-  const desktop = useMediaQuery('(min-width: 1024px)');
 
   const refreshCounts = useCallback(() => {
     setFewShotVersion((value) => value + 1);
@@ -112,11 +107,11 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(RAIL_KEY, railOpen ? 'open' : 'closed');
+      localStorage.setItem(DRAWER_KEY, drawerOpen ? 'open' : 'closed');
     } catch {
       /* storage unavailable */
     }
-  }, [railOpen]);
+  }, [drawerOpen]);
 
   useEffect(() => {
     const onHash = () => setTool(toolFromHash(window.location.hash));
@@ -129,18 +124,20 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenuOpen(false);
-        setHelpOpen(false);
+        setInfoOpen(false);
         setFewShotOpen(false);
         setConnectionOpen(false);
         setArtifactWorkspaceOpen(false);
         setProjectOpen(false);
       }
       if (event.key === '?' && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement)) {
-        setHelpOpen((open) => !open);
+        setInfoTab('overview');
+        setInfoOpen((open) => !open);
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setHelpOpen(true);
+        setInfoTab('overview');
+        setInfoOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -213,31 +210,36 @@ export default function App() {
     publishOpenedFile(targetTool, payload);
   };
 
+  const openInfo = (tab: InfoTab) => {
+    setInfoTab(tab);
+    setInfoOpen(true);
+  };
+
   return (
-    <div className={`app-shell ${railOpen ? 'rail-open' : 'rail-closed'}`}>
+    <div className={`app-shell ${drawerOpen ? 'drawer-open' : 'drawer-closed'}`}>
       <header className="topbar">
+        <button
+          type="button"
+          className="icon-btn drawer-toggle"
+          aria-pressed={drawerOpen}
+          aria-label={drawerOpen ? 'ワークスペースを閉じる' : 'ワークスペースを開く'}
+          title={drawerOpen ? 'ワークスペースを閉じる' : 'ワークスペースを開く'}
+          onClick={() => setDrawerOpen((open) => !open)}
+          data-testid="workspace-toggle"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="M9 5v14" />
+          </svg>
+        </button>
         <a className="brand" href="#/shiori" onClick={() => go('shiori')} aria-label="HD2Lab 青松館 ホーム">
           <span style={{ color: 'var(--accent)' }}>
-            <Emblem size={28} />
+            <Emblem size={24} />
           </span>
           <span className="brand-title">
             <b>HD2Lab 青松館</b>
-            <span>6-in-1 スイート</span>
           </span>
         </a>
-        {IS_BETA_BUILD ? (
-          <span
-            className="beta-badge"
-            data-testid="beta-badge"
-            title={`BETA ビルド · ${BUILD_VERSION} · ${BUILD_COMMIT} · ${BUILD_TIME}`}
-          >
-            BETA
-            <small>
-              v{BUILD_VERSION} · {BUILD_COMMIT.slice(0, 7)}
-            </small>
-          </span>
-        ) : null}
-        <span className="brand-divider" aria-hidden="true" />
         <nav className="tool-switcher" aria-label="ツール切り替え">
           {TOOLS.map((item) => (
             <button
@@ -254,68 +256,7 @@ export default function App() {
           ))}
         </nav>
         <div className="topbar-actions">
-          {desktop ? (
-            <button
-              type="button"
-              className="chip-btn ws-toggle"
-              aria-pressed={railOpen}
-              aria-label={railOpen ? 'ワークスペースをたたむ' : 'ワークスペースを開く'}
-              title={railOpen ? 'ワークスペースをたたむ' : 'ワークスペースを開く'}
-              onClick={() => setRailOpen((open) => !open)}
-              data-testid="workspace-toggle"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
-                <rect x="3" y="5" width="18" height="14" rx="2" />
-                <path d="M9 5v14" />
-              </svg>
-              <span className="chip-label">ワークスペース</span>
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="chip-btn fs-open"
-            aria-label="Few-shot 例とプロンプトを開く"
-            title="Few-shot 例とプロンプト"
-            onClick={() => setFewShotOpen(true)}
-            data-testid="fewshot-button"
-          >
-            <span className="chip-label">Few-shot例</span>
-            <span className="chip-short">例</span>
-            <span className="chip-count" data-testid="fewshot-count">({counts[tool.id] ?? 0})</span>
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={theme === 'dark' ? 'ライトテーマに切り替え' : 'ダークテーマに切り替え'}
-            title={theme === 'dark' ? 'Mist Pine（ライト）' : 'Deep Cedar（ダーク）'}
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            data-testid="theme-toggle"
-          >
-            {theme === 'dark' ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <circle cx="12" cy="12" r="4.2" />
-                <path d="M12 2v2.4M12 19.6V22M2 12h2.4M19.6 12H22M4.9 4.9l1.7 1.7M17.4 17.4l1.7 1.7M19.1 4.9l-1.7 1.7M6.6 17.4l-1.7 1.7" strokeLinecap="round" />
-              </svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z" strokeLinejoin="round" />
-              </svg>
-            )}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="ヘルプを開く"
-            title="ヘルプ（?）"
-            onClick={() => setHelpOpen(true)}
-            data-testid="help-button"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-              <circle cx="12" cy="12" r="9" />
-              <path d="M9.6 9.2a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.9" strokeLinecap="round" />
-              <circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" />
-            </svg>
-          </button>
+          <StatusDropdown onOpenConnection={() => setConnectionOpen(true)} />
           <div className="menu-wrap" ref={menuRef}>
             <button
               type="button"
@@ -344,6 +285,58 @@ export default function App() {
                     <span>{item.label}</span>
                   </button>
                 ))}
+                <div className="menu-sep" />
+                <div className="menu-group">表示</div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setTheme(theme === 'dark' ? 'light' : 'dark');
+                  }}
+                  data-testid="theme-toggle"
+                >
+                  <span className="menu-jp">テーマ</span>
+                  <span>{theme === 'dark' ? 'Mist Pine（ライト）に切り替え' : 'Deep Cedar（ダーク）に切り替え'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openInfo('prompt');
+                  }}
+                  data-testid="prompt-open"
+                >
+                  <span className="menu-jp">プロンプト</span>
+                  <span>プロンプト · Few-shot例を開く</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setFewShotOpen(true);
+                  }}
+                  data-testid="fewshot-button"
+                >
+                  <span className="menu-jp">Few-shot例</span>
+                  <span>
+                    Few-shot 管理 <span data-testid="fewshot-count">({counts[tool.id] ?? 0})</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    openInfo('overview');
+                  }}
+                  data-testid="help-button"
+                >
+                  <span className="menu-jp">情報</span>
+                  <span>概要 · プロンプト · About</span>
+                </button>
                 <div className="menu-sep" />
                 <div className="menu-group">AI</div>
                 <button
@@ -420,66 +413,31 @@ export default function App() {
       </header>
 
       <div className="app-body">
-        {railOpen && desktop ? (
-          <WorkspacePanel
-            activeToolId={tool.id}
-            onOpenFile={openFromWorkspace}
-            onFewShotAdded={refreshCounts}
-            onCollapse={() => setRailOpen(false)}
-          />
-        ) : null}
+        <WorkspaceDrawer
+          open={drawerOpen}
+          activeToolId={tool.id}
+          onOpenFile={openFromWorkspace}
+          onFewShotAdded={refreshCounts}
+          onClose={() => setDrawerOpen(false)}
+          onOpenArtifacts={() => setArtifactWorkspaceOpen(true)}
+          onOpenProject={() => setProjectOpen(true)}
+        />
 
         <main className="workspace" key={`${tool.id}:${draftEpoch}`}>
-          <div className="tool-head">
-            <div>
-              <h1>
-                <span className="jp">{tool.japanese}</span>
-                <span>{tool.label}</span>
-              </h1>
-              <p>{tool.longDescription}</p>
-            </div>
-            <div className="head-actions">
-              <span className="badge soft">ブラウザ完結</span>
-              <div className="mode-switch" role="group" aria-label="解析モード">
-                <button
-                  type="button"
-                  className="mode-chip"
-                  aria-pressed={engineMode === 'local'}
-                  title="Mode A · ローカル解析（完全オフライン）"
-                  onClick={() => setEngineMode('local')}
-                  data-testid="engine-mode-a"
-                >
-                  A ローカル
-                </button>
-                <button
-                  type="button"
-                  className="mode-chip"
-                  aria-pressed={engineMode === 'hybrid'}
-                  title="Mode B · AI ハイブリッド解析（送信は毎回承認）"
-                  onClick={() => setEngineMode('hybrid')}
-                  data-testid="engine-mode-b"
-                >
-                  B ハイブリッド
-                </button>
-              </div>
-              <span className="badge" data-testid="engine-mode-current" data-engine-mode={engineMode}>
-                {ENGINE_MODE_STATUS[engineMode]}
-              </span>
-            </div>
-          </div>
-          {desktop ? (
-            <PromptPane
-              tool={tool}
-              version={fewShotVersion}
-              onOpenManager={() => setFewShotOpen(true)}
-              onChanged={refreshCounts}
-            />
-          ) : null}
           {body}
         </main>
       </div>
 
-      {helpOpen ? <HelpModal tool={tool} onClose={() => setHelpOpen(false)} /> : null}
+      {infoOpen ? (
+        <InfoModal
+          tool={tool}
+          initialTab={infoTab}
+          fewShotVersion={fewShotVersion}
+          onOpenFewShotManager={() => setFewShotOpen(true)}
+          onFewShotChanged={refreshCounts}
+          onClose={() => setInfoOpen(false)}
+        />
+      ) : null}
       {fewShotOpen ? (
         <FewShotModal tool={tool} onClose={() => setFewShotOpen(false)} onChanged={refreshCounts} />
       ) : null}

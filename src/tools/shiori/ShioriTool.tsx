@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyHint, LineEditor, ToolPane, useDropFile } from '../../components/ui';
+import { EmptyHint, LineEditor, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
 import { CODE_FILE_ACCEPT } from '../../lib/fileKinds';
 import { useOpenedFile } from '../../lib/fileBus';
@@ -212,7 +212,7 @@ export function ShioriTool() {
 
   return (
     <>
-      <div className="panes">
+      <WorkspacePanes>
         <ToolPane
           title="ソース入力"
           testId="pane-shiori-input"
@@ -434,7 +434,7 @@ export function ShioriTool() {
             ) : null}
           </div>
         </ToolPane>
-      </div>
+      </WorkspacePanes>
       <HybridAssist
         toolId="shiori"
         source={source}

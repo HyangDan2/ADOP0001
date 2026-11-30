@@ -17,6 +17,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { toggleTheme } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -166,7 +167,7 @@ test.describe('Phase 4 — final QA gate', () => {
       for (const theme of ['dark', 'light'] as const) {
         await page.goto('./#/shiori');
         const current = await page.locator('html').getAttribute('data-theme');
-        if (current !== theme) await page.getByTestId('theme-toggle').click();
+        if (current !== theme) await toggleTheme(page);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         for (const tool of tools) {
           await page.goto(`#/${tool}`);
@@ -181,7 +182,7 @@ test.describe('Phase 4 — final QA gate', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/shiori');
     const theme = await page.locator('html').getAttribute('data-theme');
-    if (theme !== 'dark') await page.getByTestId('theme-toggle').click();
+    if (theme !== 'dark') await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     // Let the swap settle: a capture taken in the same tick as the toggle
     // recorded the mid-transition frame instead of the real palette.
@@ -198,7 +199,7 @@ test.describe('Phase 4 — final QA gate', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/shiori');
     if ((await page.locator('html').getAttribute('data-theme')) !== 'light') {
-      await page.getByTestId('theme-toggle').click();
+      await toggleTheme(page);
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
       await page.waitForTimeout(300);
     }
@@ -216,7 +217,7 @@ test.describe('Phase 4 — final QA gate', () => {
       const read = () => {
         if (document.documentElement.dataset.theme !== 'dark') return;
         for (const element of document.querySelectorAll<HTMLElement>(
-          '.btn:not(.btn-primary):not(.btn-danger), .icon-btn, .chip-btn',
+          '.btn:not(.btn-primary):not(.btn-danger), .icon-btn, .status-chip',
         )) {
           const parts = getComputedStyle(element).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [];
           if (parts.length < 3) continue;
@@ -233,7 +234,7 @@ test.describe('Phase 4 — final QA gate', () => {
       requestAnimationFrame(tick);
     });
 
-    await page.getByTestId('theme-toggle').click();
+    await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.waitForTimeout(500);
 

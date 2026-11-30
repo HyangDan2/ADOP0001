@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { clickMenuItem, expectFewShotCount, openDrawer, openInfoModal, toggleTheme } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOADS = path.resolve(HERE, '../../../../downloads');
@@ -87,22 +88,33 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     fs.mkdirSync(DOWNLOADS, { recursive: true });
   });
 
-  test('loads with the full brand shell, workspace rail and few-shot trigger', async ({ page }) => {
+  test('loads with the compact header, drawer, status dropdown and info modal', async ({ page }) => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./');
     await expect(page.locator('.topbar')).toBeVisible();
     await expect(page.getByText('HD2Lab 青松館')).toBeVisible();
-    await expect(page.getByText('6-in-1 スイート')).toBeVisible();
     for (const tool of ['shiori', 'yayoi', 'kozue', 'haruhi', 'kotoha', 'takane']) {
       await expect(page.getByTestId(`tab-${tool}`)).toBeVisible();
     }
     await expect(page.getByTestId('tab-takane')).toContainText('仕様書→コード');
     await expect(page.getByTestId('workspace-toggle')).toBeVisible();
-    await expect(page.getByTestId('workspace-rail')).toBeVisible();
-    await expect(page.getByTestId('fewshot-button')).toContainText('Few-shot例');
 
-    // PC studio: centre-top prompt pane with the bottom-right few-shot icon.
+    // WO-UAT-01 §3: the drawer starts closed on first entry but stays mounted.
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
+    await expect(page.getByTestId('workspace-rail')).toBeHidden();
+
+    // WO-UAT-01 §5: the header consolidates every status into one dropdown.
+    await expect(page.getByTestId('status-dropdown')).toBeVisible();
+    await page.getByTestId('status-dropdown').click();
+    await expect(page.getByTestId('status-menu')).toBeVisible();
+    await expect(page.getByTestId('status-engine')).toContainText('A ローカル');
+    await expect(page.getByTestId('status-gateway')).toContainText('未設定');
+    await expect(page.getByTestId('status-artifacts')).toContainText('IndexedDB');
+    await page.getByTestId('status-dropdown').click();
+
+    // The prompt settings moved into the unified information modal (§4).
+    await openInfoModal(page, 'prompt');
     const promptPane = page.getByTestId('prompt-pane');
     await expect(promptPane).toBeVisible();
     await expect(promptPane).toContainText('プロンプト · Few-shot例');
@@ -115,25 +127,39 @@ test.describe('HD2Lab Aomatsukan live application', () => {
       expect(attach.x + attach.width / 2).toBeGreaterThan(box.x + box.width / 2);
       expect(attach.y + attach.height / 2).toBeGreaterThan(box.y + box.height / 2);
     }
-
-    // The three columns: rail left of the centre stack, output to the right.
-    const rail = await page.getByTestId('workspace-rail').boundingBox();
-    const input = await page.getByTestId('pane-shiori-input').boundingBox();
-    const output = await page.getByTestId('pane-shiori-output').boundingBox();
-    expect(rail && input && output).toBeTruthy();
-    if (rail && input && output) {
-      expect(rail.x + rail.width).toBeLessThanOrEqual(input.x + 1);
-      expect(output.x).toBeGreaterThan(input.x + input.width - 2);
-    }
-
-    await page.getByTestId('help-button').click();
-    await expect(page.getByTestId('help-modal')).toBeVisible();
-    await expect(page.getByTestId('help-modal')).toContainText('100% ブラウザ完結');
-    await expect(page.getByTestId('help-modal')).toContainText('ワークスペース');
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('help-modal')).toHaveCount(0);
 
+    // Drawer push layout: rail left of the split panes, output right of input.
+    await openDrawer(page);
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'open');
+    const rail = await page.getByTestId('workspace-rail').boundingBox();
+    const input = await page.getByTestId('pane-shiori-input').boundingBox();
+    const divider = await page.getByTestId('pane-divider').boundingBox();
+    const output = await page.getByTestId('pane-shiori-output').boundingBox();
+    expect(rail && input && divider && output).toBeTruthy();
+    if (rail && input && divider && output) {
+      expect(rail.x + rail.width).toBeLessThanOrEqual(input.x + 1);
+      expect(input.x + input.width).toBeLessThanOrEqual(divider.x + 1);
+      expect(divider.x + divider.width).toBeLessThanOrEqual(output.x + 1);
+      expect(output.x).toBeGreaterThan(input.x + input.width - 2);
+    }
+
+    // Overview tab carries the former hero/help content.
+    await openInfoModal(page, 'overview');
+    await expect(page.getByTestId('help-modal')).toBeVisible();
+    await expect(page.getByTestId('help-modal')).toContainText('100% ブラウザ完結');
+    await expect(page.getByTestId('help-modal')).toContainText('ワークスペース');
+    // About tab carries version / channel / commit.
+    await page.getByTestId('info-tab-about').click();
+    await expect(page.getByTestId('about-version')).toContainText('v');
+    await expect(page.getByTestId('about-commit')).not.toHaveText('');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('help-modal')).toHaveCount(0);
+
+    // Few-shot entry and HD2Lab links live in the kebab menu.
     await page.getByTestId('kebab-button').click();
+    await expect(page.getByTestId('fewshot-button')).toContainText('Few-shot例');
     await expect(page.getByTestId('kebab-menu')).toContainText('HD2Lab Web-HQ');
     await page.keyboard.press('Escape');
   });
@@ -167,9 +193,9 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await page.getByTestId('shiori-tab-markdown').click();
     await expect(page.getByTestId('shiori-markdown')).toContainText('# Specification');
 
-    await page.getByTestId('theme-toggle').click();
+    await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await page.getByTestId('theme-toggle').click();
+    await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 
@@ -326,9 +352,9 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await openTool(page, 'takane');
-    await expect(page.getByTestId('fewshot-count')).toHaveText('(0)');
+    await expectFewShotCount(page, '(0)');
 
-    await page.getByTestId('fewshot-button').click();
+    await clickMenuItem(page, 'fewshot-button');
     const modal = page.getByTestId('fewshot-modal');
     await expect(modal).toBeVisible();
     await expect(modal).toContainText('ローカル保存のみ・送信なし');
@@ -352,26 +378,33 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await expect(prompt).toContainText('gpio_emitter_mcu');
 
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('fewshot-count')).toHaveText('(1)');
-    // The active example appears as a pill in the centre-top prompt pane.
+    await expectFewShotCount(page, '(1)');
+    // The active example appears as a pill in the prompt tab of the info modal.
+    await openInfoModal(page, 'prompt');
     await expect(page.getByTestId('prompt-pills')).toContainText('gpio_emitter_mcu');
+    await page.keyboard.press('Escape');
 
     await page.reload();
     await page.waitForTimeout(900);
-    await expect(page.getByTestId('fewshot-count')).toHaveText('(1)');
+    await expectFewShotCount(page, '(1)');
+    await openInfoModal(page, 'prompt');
     await expect(page.getByTestId('prompt-pills')).toContainText('gpio_emitter_mcu');
+    await page.keyboard.press('Escape');
 
     // Toggle it off and back on from the manager.
-    await page.getByTestId('fewshot-button').click();
+    await clickMenuItem(page, 'fewshot-button');
     await page.getByTestId('fewshot-toggle').first().uncheck();
     await page.keyboard.press('Escape');
-    await expect(page.getByTestId('fewshot-count')).toHaveText('(0)');
+    await expectFewShotCount(page, '(0)');
   });
 
   test('PC workspace opens a folder, filters and attaches a few-shot example', async ({ page }) => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await openTool(page, 'shiori');
+    // WO-UAT-01 §3: closed by default; the header toggle opens the drawer.
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
+    await openDrawer(page);
     const rail = page.getByTestId('workspace-rail');
     await expect(rail).toBeVisible();
 
@@ -386,18 +419,27 @@ test.describe('HD2Lab Aomatsukan live application', () => {
 
     // Attach as a few-shot example, then open it into the centre pane.
     await rail.getByTestId('workspace-attach').first().click();
-    await expect(page.getByTestId('fewshot-count')).toHaveText('(1)');
+    await expectFewShotCount(page, '(1)');
 
     await rail.getByTestId('workspace-file').first().click();
     await expect(page.getByTestId('source-editor')).toHaveValue(/GpioConfig/);
     await page.screenshot({ path: path.join(DOWNLOADS, 'adop0001_workspace_pc.png') });
     await page.screenshot({ path: path.join(DOWNLOADS, 'adop0001_pc_studio_3col.png') });
 
-    // The rail can be collapsed and reopened from the top bar.
+    // Closing the drawer keeps the panel mounted (§3 state retention): the
+    // folder, the tree and the work data are still there on reopen.
     await page.getByTestId('workspace-collapse').click();
-    await expect(page.getByTestId('workspace-rail')).toHaveCount(0);
-    await page.getByTestId('workspace-toggle').click();
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
+    await expect(page.getByTestId('workspace-rail')).toBeHidden();
+    await openDrawer(page);
     await expect(page.getByTestId('workspace-rail')).toBeVisible();
+    await expect(rail.getByTestId('workspace-tree')).toContainText('gpio_emitter_mcu.c');
+    await expect(page.getByTestId('source-editor')).toHaveValue(/GpioConfig/);
+
+    // Project intelligence and the artifact workspace are reachable from the drawer.
+    await page.getByTestId('drawer-project').click();
+    await expect(page.getByTestId('project-panel')).toBeVisible();
+    await page.keyboard.press('Escape');
   });
 
   test('holds the 390px mobile layout without horizontal overflow', async ({ page }) => {
@@ -407,11 +449,28 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await page.waitForTimeout(900);
     await noHorizontalOverflow(page);
 
-    // The PC-only rail and centre-top pane are gone on a phone.
-    await expect(page.getByTestId('workspace-rail')).toHaveCount(0);
-    await expect(page.getByTestId('workspace-toggle')).toHaveCount(0);
+    // The drawer is closed but mounted; the toggle is the overlay entry point.
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
+    await expect(page.getByTestId('workspace-rail')).toBeHidden();
+    await expect(page.getByTestId('workspace-toggle')).toBeVisible();
     await expect(page.getByTestId('prompt-pane')).toHaveCount(0);
-    await expect(page.getByTestId('fewshot-button')).toBeVisible();
+
+    // Mobile shows one pane at a time with the input/output switch.
+    await expect(page.getByTestId('pane-takane-spec')).toBeVisible();
+    await expect(page.getByTestId('pane-takane-code')).toBeHidden();
+    await page.getByTestId('mobile-tab-output').click();
+    await expect(page.getByTestId('pane-takane-code')).toBeVisible();
+    await expect(page.getByTestId('pane-takane-spec')).toBeHidden();
+
+    // The overlay drawer opens over the workspace and closes via its backdrop.
+    await page.getByTestId('workspace-toggle').click();
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'open');
+    await expect(page.getByTestId('workspace-rail')).toBeVisible();
+    // A push drawer would hide the content; on a phone it must overlay and close
+    // from its backdrop. The panel covers the left ~282px, so the tap has to
+    // land on the strip of backdrop to the right of it.
+    await page.getByTestId('drawer-backdrop').click({ position: { x: 370, y: 500 } });
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
 
     await page.screenshot({ path: path.join(DOWNLOADS, 'adop0001_takane_mobile.png') });
 
@@ -421,8 +480,8 @@ test.describe('HD2Lab Aomatsukan live application', () => {
       await noHorizontalOverflow(page);
     }
 
-    // The few-shot manager stays usable on a phone.
-    await page.getByTestId('fewshot-button').click();
+    // The few-shot manager stays usable on a phone (entry lives in the menu).
+    await clickMenuItem(page, 'fewshot-button');
     await expect(page.getByTestId('fewshot-modal')).toBeVisible();
     await noHorizontalOverflow(page);
     await page.getByTestId('fewshot-tab-prompt').click();

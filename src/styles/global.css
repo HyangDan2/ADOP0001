@@ -103,8 +103,6 @@ button { font-family: inherit; color: inherit; }
 .brand-title b { font-family: var(--serif); font-size: 15px; letter-spacing: 0.02em; white-space: nowrap; }
 .brand-title span { font-size: 10px; color: var(--muted); letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; }
 
-.brand-divider { width: 1px; height: 24px; background: var(--border-strong); flex: 0 0 auto; }
-
 .beta-badge {
   display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
   padding: 3px 8px; border-radius: 999px;
@@ -174,6 +172,11 @@ button { font-family: inherit; color: inherit; }
   background: var(--panel);
   box-shadow: var(--shadow);
   z-index: 60;
+  /* The menu grew past one screenful; on a 720px-tall laptop the last items
+     have to stay reachable, so the panel scrolls instead of overflowing. */
+  max-height: calc(100dvh - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .menu-group { padding: 6px 10px 4px; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
 .menu a, .menu button {
@@ -197,29 +200,45 @@ button { font-family: inherit; color: inherit; }
 .menu-sep { height: 1px; background: var(--border); margin: 6px 4px; }
 
 /* ---------- workspace ---------- */
-.workspace { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
-.tool-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px 12px;
-  flex-wrap: wrap;
-}
-.tool-head h1 { margin: 0; font-size: 19px; letter-spacing: 0.01em; display: flex; align-items: baseline; gap: 10px; }
-.tool-head h1 .jp { font-family: var(--serif); color: var(--accent-2); font-size: 22px; }
-.tool-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; max-width: 720px; }
-.tool-head .head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.workspace { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 
 .panes {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 14px;
-  padding: 0 20px 16px;
+  display: flex;
   flex: 1 1 auto;
   min-height: 0;
   align-items: stretch;
 }
+
+/* WO-UAT-01 §2 — desktop input/output split with a draggable divider. */
+.panes-split { flex-direction: row; padding: 0 10px 10px; }
+.pane-slot { display: flex; min-width: 0; min-height: 0; }
+.pane-slot-input { flex: 0 0 auto; width: var(--split-input, 50%); }
+.pane-slot-output { flex: 1 1 auto; }
+.pane-slot > .pane { flex: 1 1 auto; }
+.pane-divider {
+  flex: 0 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+}
+.pane-divider-grip {
+  width: 4px;
+  height: 48px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.pane-divider:hover .pane-divider-grip,
+.pane-divider:active .pane-divider-grip { background: var(--accent); }
+
+/* WO-UAT-01 §2 — mobile shows one pane at a time with an input/output switch. */
+.panes-mobile { flex-direction: column; gap: 10px; padding: 0 12px 14px; }
+.mobile-pane-switch { align-self: center; }
+.panes-mobile-body { display: flex; flex-direction: column; min-height: 0; }
+.panes-mobile-pane { display: flex; min-width: 0; min-height: 0; width: 100%; }
+.panes-mobile-pane > .pane { flex: 1 1 auto; }
+.panes-mobile-pane[hidden] { display: none; }
 
 .pane {
   display: flex;
@@ -614,25 +633,6 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 
 .app-body { flex: 1 1 auto; display: flex; min-height: 0; min-width: 0; }
 
-.chip-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 9px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--ink);
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.chip-btn:hover { border-color: var(--border-strong); background: var(--panel-2); }
-.chip-btn[aria-pressed='true'] { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
-.chip-btn .chip-count { color: var(--accent-2); font-variant-numeric: tabular-nums; }
-.chip-btn .chip-short { display: none; }
-
 /* ---------- workspace rail ---------- */
 .ws-rail {
   flex: 0 0 258px;
@@ -727,13 +727,6 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 }
 .ws-error { margin: 0; padding: 6px 10px; font-size: 11px; color: var(--danger); }
 
-@media (max-width: 1023px) {
-  .ws-rail, .ws-toggle { display: none !important; }
-  .prompt-pane { display: none !important; }
-}
-@media (max-width: 1180px) and (min-width: 1024px) {
-  .ws-toggle .chip-label { display: none; }
-}
 
 /* ---------- prompt · few-shot pane ---------- */
 .prompt-body { gap: 0; overflow: hidden; }
@@ -842,32 +835,11 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 .fs-pill-remove:hover { color: var(--danger); }
 .fs-pills-empty { font-size: 11.5px; color: var(--muted); }
 
-/* ---------- three-column PC studio ---------- */
+/* ---------- WO-UAT-01 desktop studio: split fills the viewport ---------- */
 @media (min-width: 1024px) {
-  .workspace {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-    grid-template-rows: auto minmax(0, 0.92fr) minmax(0, 1.08fr) auto;
-    grid-template-areas:
-      'head head'
-      'prompt output'
-      'input output'
-      'status status';
-    gap: 12px;
-    padding: 0 16px 10px;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .workspace > .tool-head { grid-area: head; padding: 12px 2px 2px; }
-  .workspace > .prompt-pane { grid-area: prompt; }
-  .workspace > .panes { display: contents; }
-  .workspace > .panes > .pane:nth-of-type(1) { grid-area: input; }
-  .workspace > .panes > .pane:nth-of-type(2) { grid-area: output; }
-  .workspace > .statusbar { grid-area: status; padding: 0 2px 2px; }
-  .workspace .pane { min-height: 0; height: 100%; max-height: 100%; }
-  .workspace .prompt-pane { min-height: 0; }
-  .tool-head h1 { font-size: 17px; }
-  .tool-head p { font-size: 12px; }
+  .workspace { gap: 0; padding: 0 6px 0; overflow: hidden; }
+  .workspace > .statusbar { flex: 0 0 auto; padding: 0 4px 4px; }
+  .workspace .pane { min-height: 0; height: 100%; }
 }
 
 /* ---------- few-shot modal ---------- */
@@ -1201,34 +1173,6 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 .hybrid-rejected summary { cursor: pointer; color: var(--accent-2); }
 .hybrid-rejected ul { margin: 8px 0 0; padding-left: 20px; line-height: 1.65; }
 
-/* WO-11 — shared engine mode switch (Mode A local / Mode B hybrid). */
-.mode-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--panel-2);
-}
-.mode-chip {
-  border: 0;
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 11px;
-  line-height: 1.2;
-  color: var(--muted);
-  background: transparent;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.mode-chip[aria-pressed='true'] {
-  color: var(--ink);
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
-}
-.mode-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
 /* WO-13 — in-tab telemetry panel. */
 .hybrid-telemetry {
   margin: 12px 0 4px;
@@ -1242,11 +1186,6 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 
 /* The bar's own error line, shown when the mode refuses to open the panel. */
 .hybrid-note.err { color: var(--danger); }
-
-@media (max-width: 480px) {
-  .mode-switch { flex: 1 1 auto; justify-content: center; }
-  .mode-chip { padding: 4px 8px; font-size: 10.5px; }
-}
 
 /* ---------- WO-D07 artifact workspace ---------- */
 .artifact-workspace { width: min(1080px, 100%); max-height: 88vh; overflow: auto; }
@@ -1288,3 +1227,249 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 .diff-text { padding-left: 4px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
 .muted { color: var(--muted); }
+
+/* ================================================================== */
+/* WO-UAT-01 — engineering workspace shell                             */
+/* ================================================================== */
+
+/* ---------- compact header ---------- */
+.topbar { gap: 8px; padding: 0 10px; }
+.drawer-toggle { flex: 0 0 auto; }
+.drawer-toggle[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* ---------- left workspace drawer ---------- */
+.workspace-drawer {
+  flex: 0 0 auto;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+.workspace-drawer .drawer-inner {
+  display: flex;
+  flex-direction: column;
+  width: 282px;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+.workspace-drawer .ws-rail {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border-right: 0;
+}
+.drawer-entries {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+.drawer-entry {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.drawer-entry:hover { border-color: var(--border-strong); background: var(--panel-3); }
+.drawer-entry-jp {
+  font-family: var(--serif);
+  color: var(--accent-2);
+  flex: 0 0 34px;
+}
+.drawer-backdrop { display: none; }
+
+/* Desktop push: closed collapses to zero width; the panel stays mounted so
+   folder, tree, filter and selection state survive the close/open cycle. */
+@media (min-width: 1024px) {
+  .workspace-drawer.closed { width: 0; visibility: hidden; }
+}
+
+/* Mobile overlay: the drawer slides in over the workspace. */
+@media (max-width: 1023px) {
+  .workspace-drawer {
+    position: fixed;
+    top: var(--topbar-h);
+    bottom: 0;
+    left: 0;
+    z-index: 45;
+  }
+  .workspace-drawer .drawer-inner {
+    width: min(300px, 86vw);
+    border-right: 1px solid var(--border-strong);
+  }
+  .workspace-drawer.closed { transform: translateX(-105%); visibility: hidden; }
+  .drawer-backdrop {
+    display: block;
+    position: fixed;
+    top: var(--topbar-h);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 44;
+    background: color-mix(in srgb, var(--bg) 55%, transparent);
+  }
+}
+
+/* ---------- status dropdown ---------- */
+.status-wrap { position: relative; flex: 0 0 auto; }
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.status-chip:hover { border-color: var(--border-strong); background: var(--panel-2); }
+.status-chip.attn { border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  flex: 0 0 auto;
+}
+.status-chip.attn .status-dot { background: var(--danger); }
+.status-gateway { color: var(--muted); }
+.status-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  width: 310px;
+  max-width: 86vw;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 14px 34px color-mix(in srgb, var(--bg) 65%, transparent);
+  max-height: calc(100dvh - 60px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.status-mode {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--panel-2);
+  margin-bottom: 8px;
+}
+.status-mode-chip {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.status-mode-chip[aria-pressed='true'] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.status-menu dl { margin: 0; }
+.status-row {
+  display: flex;
+  gap: 10px;
+  padding: 4px 2px;
+  font-size: 12px;
+  align-items: baseline;
+}
+.status-row dt {
+  flex: 0 0 62px;
+  color: var(--muted);
+}
+.status-row dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.status-row dd[data-ok='false'] { color: var(--danger); }
+.status-flag {
+  margin-left: 6px;
+  color: var(--danger);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.status-conn { width: 100%; margin-top: 8px; justify-content: center; }
+
+@media (max-width: 1180px) {
+  .status-chip .status-gateway { display: none; }
+}
+@media (max-width: 620px) {
+  .status-chip .beta-badge small { display: none; }
+  .status-chip { gap: 5px; padding: 0 8px; }
+}
+
+/* ---------- unified information modal ---------- */
+.info-modal {
+  width: min(880px, 96vw);
+  max-height: 88dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.info-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 12px 0;
+  border-bottom: 1px solid var(--border);
+  flex: 0 0 auto;
+}
+.info-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 8px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.info-tab:hover { color: var(--ink); }
+.info-tab.active {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.info-tabs .modal-close { position: static; float: none; margin-left: auto; flex: 0 0 auto; }
+.info-modal .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 18px 18px;
+}
+.info-prompt { display: flex; }
+.info-prompt .prompt-pane { flex: 1 1 auto; min-height: 420px; border: 0; }
+.info-prompt .prompt-body { overflow: auto; }
+.about-list { display: grid; gap: 6px; margin: 10px 0 14px; }
+.about-list > div { display: flex; gap: 12px; font-size: 12.5px; }
+.about-list dt { flex: 0 0 88px; color: var(--muted); }
+.about-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

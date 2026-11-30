@@ -14,6 +14,7 @@
  * exercised for real. It is not a public gateway: no external connection is made.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { setEngineMode, showOutputPane, toggleTheme } from './shellAccess';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -120,7 +121,7 @@ test.beforeEach(() => {
 });
 
 async function switchToHybrid(page: Page) {
-  await page.getByTestId('engine-mode-b').click();
+  await setEngineMode(page, 'b');
   await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
 }
 
@@ -223,23 +224,28 @@ test.describe('Phase 5C Stage 3 — release gate', () => {
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto('./#/shiori');
+      await showOutputPane(page, width);
       await expect(page.getByTestId('shiori-preview')).toBeVisible();
       for (const theme of ['dark', 'light'] as const) {
         const current = await page.locator('html').getAttribute('data-theme');
-        if (current !== theme) await page.getByTestId('theme-toggle').click();
+        if (current !== theme) await toggleTheme(page);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
         );
         expect(overflow, `overflow at ${width}px in ${theme}`).toBeLessThanOrEqual(1);
-        await expect(page.getByTestId('engine-mode-a')).toBeVisible();
-        await expect(page.getByTestId('engine-mode-b')).toBeVisible();
+        // The closed status chip keeps the engine mode readable at any width;
+        // the A/B switch itself lives inside the dropdown menu.
         await expect(page.getByTestId('engine-mode-current')).toBeVisible();
         await expect(page.getByTestId('hybrid-bar')).toBeVisible();
+        await page.getByTestId('status-dropdown').click();
+        await expect(page.getByTestId('engine-mode-a')).toBeVisible();
+        await expect(page.getByTestId('engine-mode-b')).toBeVisible();
         await page.getByTestId('engine-mode-b').click();
         await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
         await page.getByTestId('engine-mode-a').click();
         await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'local');
+        await page.keyboard.press('Escape');
       }
       await page.screenshot({ path: path.join(DOWNLOADS, `adop0001-5c-layout-${width}.png`) });
     }

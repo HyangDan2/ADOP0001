@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyHint, LineEditor, Segmented, ToolPane, useDropFile } from '../../components/ui';
+import { EmptyHint, LineEditor, Segmented, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
 import { SPEC_FILE_ACCEPT } from '../../lib/fileKinds';
 import { useOpenedFile } from '../../lib/fileBus';
@@ -335,7 +335,7 @@ export function TakaneTool() {
 
   return (
     <>
-      <div className="panes">
+      <WorkspacePanes>
         <ToolPane
           title="仕様書"
           testId="pane-takane-spec"
@@ -548,7 +548,7 @@ export function TakaneTool() {
             ) : null}
           </div>
         </ToolPane>
-      </div>
+      </WorkspacePanes>
       <HybridAssist
         toolId="takane"
         source={source}

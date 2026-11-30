@@ -13,6 +13,7 @@
  * connection is made.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { setEngineMode, showOutputPane } from './shellAccess';
 import http from 'node:http';
 import { PREVIEW_ORIGIN } from './previewOrigin';
 
@@ -93,7 +94,7 @@ test.afterAll(async () => {
 });
 
 async function switchToHybrid(page: Page) {
-  await page.getByTestId('engine-mode-b').click();
+  await setEngineMode(page, 'b');
   await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
 }
 
@@ -159,6 +160,9 @@ test.describe('Phase 5C.1 — correction gate', () => {
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('./#/shiori');
+      // WO-UAT-01 §2: below the desktop breakpoint one pane is shown at a time,
+      // so the output is revealed through its tab before it is checked.
+      await showOutputPane(page, width);
       await expect(page.getByTestId('shiori-preview')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `overflow at ${width}px`).toBeLessThanOrEqual(1);

@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergedTableDocx } from '../fixtures/docx-fixtures';
+import { openInfoModal } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -80,6 +81,8 @@ test.describe('Phase 5A — stabilization', () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/shiori');
+    // WO-UAT-01 §4: the prompt pane now lives in the unified modal's Prompt tab.
+    await openInfoModal(page, 'prompt');
 
     const instruction = page.getByTestId('prompt-instruction');
     await instruction.fill('常に snake_case を使う。');
@@ -87,9 +90,11 @@ test.describe('Phase 5A — stabilization', () => {
     await expect(page.getByTestId('prompt-save-error')).toContainText('容量');
     // The input is not dropped or reverted by the failed write.
     await expect(instruction).toHaveValue('常に snake_case を使う。');
+    await page.keyboard.press('Escape');
     await page.getByTestId('tab-yayoi').click();
     await page.getByTestId('tab-shiori').click();
     // The prompt pane is still usable after the failure.
+    await openInfoModal(page, 'prompt');
     await expect(page.getByTestId('prompt-instruction')).toBeVisible();
   });
 
@@ -97,10 +102,12 @@ test.describe('Phase 5A — stabilization', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/yayoi');
+    await openInfoModal(page, 'prompt');
     const instruction = page.getByTestId('prompt-instruction');
     await instruction.fill('Keep the numbering stable.');
     await expect(page.getByTestId('prompt-save-state')).toHaveAttribute('data-state', 'saved');
     await page.reload();
+    await openInfoModal(page, 'prompt');
     await expect(page.getByTestId('prompt-instruction')).toHaveValue('Keep the numbering stable.');
   });
 
@@ -117,6 +124,7 @@ test.describe('Phase 5A — stabilization', () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/shiori');
+    await openInfoModal(page, 'prompt');
 
     const instruction = page.getByTestId('prompt-instruction');
     await instruction.fill('未保存の指示を保持する。');

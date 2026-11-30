@@ -9,6 +9,7 @@
  * The endpoint is answered by Playwright; no test opens a network connection.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { dispatchEngineMode, setEngineMode } from './shellAccess';
 
 const ENDPOINT = 'https://api.example.invalid/v1/chat/completions';
 const ENVELOPE = { version: 1, summary: 'ok', proposals: [], notes: [] };
@@ -33,7 +34,7 @@ async function configure(page: Page, options: { redaction?: string } = {}) {
   await page.getByTestId('connection-save').click();
   await expect(page.getByTestId('connection-save-state')).toContainText('保存しました');
   await page.getByTestId('connection-close').click();
-  await page.getByTestId('engine-mode-b').click();
+  await setEngineMode(page, 'b');
   await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
 }
 
@@ -121,9 +122,9 @@ test.describe('Phase 5C.2 — runtime integration', () => {
     await page.getByTestId('hybrid-send').click();
     await expect(page.getByTestId('hybrid-run')).toBeVisible();
 
-    // The mode switch lives behind the modal backdrop; dispatch the click the user
-    // would make on the engine mode control.
-    await page.getByTestId('engine-mode-a').dispatchEvent('click');
+    // The mode switch lives behind the modal backdrop; dispatch the clicks the
+    // user would make on the engine mode control once the panel is closed.
+    await dispatchEngineMode(page, 'a');
     await expect(page.getByTestId('hybrid-bar-error')).toContainText('モードA', { timeout: 10_000 });
   });
 });

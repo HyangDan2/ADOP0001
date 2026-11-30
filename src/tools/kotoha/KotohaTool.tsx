@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyHint, LineEditor, ToolPane } from '../../components/ui';
+import { EmptyHint, LineEditor, ToolPane, WorkspacePanes } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
 import { EngineDiagnostics } from '../../components/EngineDiagnostics';
 import { DOCX_FILE_ACCEPT } from '../../lib/fileKinds';
@@ -677,7 +677,7 @@ export function KotohaTool() {
 
   return (
     <>
-      <div className="panes">
+      <WorkspacePanes>
         <ToolPane
           title="文書"
           testId="pane-kotoha-document"
@@ -1036,7 +1036,7 @@ export function KotohaTool() {
             ) : null}
           </div>
         </ToolPane>
-      </div>
+      </WorkspacePanes>
       <HybridAssist
         toolId="kotoha"
         source={markdown}

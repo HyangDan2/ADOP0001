@@ -11,6 +11,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { clickMenuItem, openInfoModal, toggleTheme } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOADS = path.resolve(HERE, '../../../../downloads');
@@ -115,10 +116,12 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
         await page.waitForTimeout(450);
         await noHorizontalOverflow(page);
       }
-      const desktop = width >= 1024;
-      await expect(page.getByTestId('workspace-rail')).toHaveCount(desktop ? 1 : 0);
-      await expect(page.getByTestId('prompt-pane')).toHaveCount(desktop ? 1 : 0);
-      await expect(page.getByTestId('workspace-toggle')).toHaveCount(desktop ? 1 : 0);
+      // WO-UAT-01: the drawer stays mounted at every width, closed by default;
+      // the prompt settings live in the info modal, not in the main flow.
+      await expect(page.getByTestId('workspace-drawer')).toHaveCount(1);
+      await expect(page.getByTestId('workspace-toggle')).toHaveCount(1);
+      await expect(page.getByTestId('workspace-rail')).toBeHidden();
+      await expect(page.getByTestId('prompt-pane')).toHaveCount(0);
     }
 
     // Both themes paint a readable surface and keep the layout intact. The page
@@ -137,7 +140,7 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
         };
       });
     const dark = await palette();
-    await page.getByTestId('theme-toggle').click();
+    await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     const light = await palette();
     expect(light.background).not.toBe(dark.background);
@@ -145,7 +148,7 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     expect(light.paneSurface).not.toBe(dark.paneSurface);
     expect(light.text).not.toBe(light.paneSurface);
     await noHorizontalOverflow(page);
-    await page.getByTestId('theme-toggle').click();
+    await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 
@@ -169,15 +172,16 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
         input.y < output.y + output.height;
       expect(overlaps, 'input and output panes overlap').toBe(false);
     }
-    // A phone stacks the panes and never mounts the PC-only panes.
+    // A phone shows one pane at a time behind the input/output switch.
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId('pane-shiori-input')).toBeVisible();
-    const phoneInput = await page.getByTestId('pane-shiori-input').boundingBox();
-    const phoneOutput = await page.getByTestId('pane-shiori-output').boundingBox();
-    if (phoneInput && phoneOutput) {
-      expect(phoneOutput.y).toBeGreaterThanOrEqual(phoneInput.y + phoneInput.height - 2);
-    }
-    await expect(page.getByTestId('workspace-rail')).toHaveCount(0);
+    await expect(page.getByTestId('pane-shiori-output')).toBeHidden();
+    await page.getByTestId('mobile-tab-output').click();
+    await expect(page.getByTestId('pane-shiori-output')).toBeVisible();
+    await expect(page.getByTestId('pane-shiori-input')).toBeHidden();
+    await page.getByTestId('mobile-tab-input').click();
+    await expect(page.getByTestId('pane-shiori-input')).toBeVisible();
+    await expect(page.getByTestId('workspace-rail')).toBeHidden();
     await noHorizontalOverflow(page);
   });
 
@@ -229,6 +233,9 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     await expect(status).toHaveAttribute('data-state', 'ok');
     await expect(status).toContainText('エラーなし');
     // The few-shot hint states plainly that the static engine ignores the examples.
+    // WO-UAT-01 §4 moved the prompt pane into the unified modal's Prompt tab, so the
+    // hint is read there; the expectation itself is unchanged.
+    await openInfoModal(page, 'prompt');
     await expect(page.getByTestId('prompt-static-note')).toContainText('適用されません');
   });
 
@@ -429,7 +436,7 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await openTool(page, 'takane');
-    await page.getByTestId('fewshot-button').click();
+    await clickMenuItem(page, 'fewshot-button');
     const modal = page.getByTestId('fewshot-modal');
     await expect(modal).toBeVisible();
     await expect(page.getByTestId('fewshot-static-note')).toContainText('静的エンジン');

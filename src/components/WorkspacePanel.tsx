@@ -265,7 +265,7 @@ export function WorkspacePanel(props: {
 
       <div className="ws-foot">
         <span>クリックで開く · クリップで Few-shot</span>
-        <span>PC（1024px 以上）専用</span>
+        <span>閉じても選択状態は保持</span>
       </div>
       {error ? <p className="ws-error">{error}</p> : null}
       {feedback ? <div className="toast">{feedback}</div> : null}

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execSync } from 'node:child_process';
+import { toggleTheme } from '../shellAccess';
 
 const HEAD = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
 
@@ -33,7 +34,7 @@ test('beta build is identified and serves assets from its own base', async ({ pa
 test('beta preferences stay in the beta namespace', async ({ page }) => {
   await page.goto('/ADOP0001/beta/');
   await expect(page.getByTestId('beta-badge')).toBeVisible();
-  await page.getByTestId('theme-toggle').click();
+  await toggleTheme(page);
 
   const keys = await page.evaluate(() => Object.keys(localStorage));
   expect(keys.length).toBeGreaterThan(0);
