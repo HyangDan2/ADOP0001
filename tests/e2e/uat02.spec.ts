@@ -6,8 +6,10 @@
  * against files that were produced outside the app: `uat02-real-input.docx` is
  * written by python-docx and `uat02-notes.md` by hand. Sample generation alone
  * never counts as a conversion (PO §6), so the .docx bytes are read back from
- * disk and re-imported. QA-10 (beta namespace and production artifact hash) is
- * an ops check and runs outside the browser.
+ * disk and re-imported. Both fixtures live in the repository, which is what lets
+ * the deploy gate run the same checks the local evidence was captured from. QA-10
+ * (beta namespace and production artifact hash) is an ops check and runs outside
+ * the browser.
  */
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
@@ -23,7 +25,7 @@ import {
 } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURES = process.env.E2E_FIXTURES ?? path.resolve(HERE, '../../../downloads/adop0001-fixtures');
+const FIXTURES = process.env.E2E_FIXTURES ?? path.resolve(HERE, '../fixtures/uat02');
 const OUT = process.env.E2E_DOWNLOADS
   ? path.resolve(process.env.E2E_DOWNLOADS, 'adop0001-uat02')
   : path.resolve(HERE, '../../../downloads/adop0001-uat02');
