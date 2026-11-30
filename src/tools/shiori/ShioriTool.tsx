@@ -2,16 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyHint, LineEditor, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
 import { SourcePaneActions } from '../../components/SourcePaneActions';
-import { CODE_FILE_ACCEPT } from '../../lib/fileKinds';
-import { useOpenedFile } from '../../lib/fileBus';
-import { readSourceFile, takeFileInput } from '../../lib/fileInput';
+import { DiagnosticsAction } from '../../components/DiagnosticsAction';
+import { useClearInput, useWorkspaceOpenInput } from '../../lib/fileBus';
+import { useEngineMode } from '../../lib/engineMode';
+import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
 import { downloadBlob } from '../../lib/util';
 import { useToolDraft } from '../../lib/drafts';
 import { assertArtifactRevision } from '../../lib/artifactRevision';
 import { errorMessage, useRequestGate } from '../../lib/requestGate';
 import { DraftStateBadge } from '../../components/DraftStateBadge';
-import { EngineDiagnostics } from '../../components/EngineDiagnostics';
 import { storageKey } from '../../lib/channel';
 import type { EngineDiagnostic } from '../../adapters/types';
 import { SAMPLE_BY_EXT } from '../samples';
@@ -57,6 +57,8 @@ export function ShioriTool() {
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostic[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [hybridOpen, setHybridOpen] = useState(false);
+  const mode = useEngineMode();
   const timer = useRef<number | null>(null);
   const gate = useRequestGate();
   /** PATCH-006: the input an output belongs to, and the input it was built from. */
@@ -154,13 +156,16 @@ export function ShioriTool() {
 
   const drop = useDropFile((file) => void loadFile(file));
 
-  useOpenedFile('shiori', (opened) => {
-    // A workspace pick is a newer input than any read still in flight.
-    input.commit();
+  // WO-UAT-03 §6: the workspace opens files now, and the pane's arbiter still
+  // makes typing win over a read that has not landed yet (WO-02).
+  useWorkspaceOpenInput('shiori', input, (opened) => {
     setSource(opened.text);
     setFileName(opened.name);
     showToast(`${opened.path} を開きました`);
   });
+
+  // WO-UAT-03 §6: Clear left the header; the app menu still reaches it.
+  useClearInput('shiori', () => setSource(''));
 
   const baseName = fileName.replace(/\.[^.]+$/, '') || 'specification';
 
@@ -217,31 +222,7 @@ export function ShioriTool() {
         <ToolPane
           title="ソース入力"
           testId="pane-shiori-input"
-          actions={
-            <>
-              <SourcePaneActions
-                toolId="shiori"
-                fileName={fileName}
-                source={source}
-                onFileName={setFileName}
-              />
-              <label className="btn btn-sm" data-testid="shiori-open">
-                ファイルを開く
-                <input
-                  type="file"
-                  accept={CODE_FILE_ACCEPT}
-                  style={{ display: 'none' }}
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadFile(file);
-                  }}
-                />
-              </label>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSource('')}>
-                クリア
-              </button>
-            </>
-          }
+          actions={<SourcePaneActions toolId="shiori" />}
           foot={
             <>
               <span>{fileName}</span>
@@ -250,29 +231,11 @@ export function ShioriTool() {
             </>
           }
         >
-          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
-            {/* WO-UAT-02 §4: the language lives in the pane header now, so this row
-                is labelled for what it actually does — it loads an example. */}
-            <span className="pane-sublabel">サンプル</span>
-            {SAMPLE_BY_EXT.map((sample) => (
-              <button
-                key={sample.fileName}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSource(sample.code);
-                  setFileName(sample.fileName);
-                }}
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
           <div style={{ position: 'relative', flex: 1, display: 'flex', minHeight: 0 }} {...drop.handlers}>
             <LineEditor
               value={source}
               onChange={setSource}
-              placeholder="ここにコードを貼り付けるか、ファイルをドロップするか、サンプルを選んでください。"
+              placeholder="ここにコードを貼り付けるか、ワークスペースからファイルを開いてください。"
               ariaLabel="ソースコード"
             />
             <div className={`dropzone ${drop.active ? 'active' : ''}`}>解析するソースファイルをドロップ</div>
@@ -299,6 +262,21 @@ export function ShioriTool() {
                   </button>
                 ))}
               </div>
+              <DiagnosticsAction diagnostics={diagnostics} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setHybridOpen(true)}
+                disabled={!output || mode === 'local'}
+                data-testid="hybrid-open"
+                data-engine-mode={mode}
+                title={mode === 'local' ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
+              >
+                AI 補完
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="shiori-export">
+                エクスポート
+              </button>
             </>
           }
           foot={
@@ -322,11 +300,6 @@ export function ShioriTool() {
                 {SECTION_LABEL[section]}
               </label>
             ))}
-            <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="shiori-export">
-                エクスポート
-              </button>
-            </span>
           </div>
 
           <div className="scroll">
@@ -451,6 +424,8 @@ export function ShioriTool() {
         sourceName={fileName}
         options={{ sections, includePrivate: true }}
         localOutput={output}
+        open={hybridOpen}
+        onClose={() => setHybridOpen(false)}
         onApplied={(next, note) => {
           setOutput(next);
           // CP03: the AI proposal changed the artifact, not the input; append a
@@ -478,7 +453,6 @@ export function ShioriTool() {
         <span className={error ? 'err' : 'ok'} data-testid="status-message" data-state={error ? 'error' : busy ? 'busy' : 'ok'}>
           {error ? `エラー: ${error}` : busy ? '処理中' : 'エラーなし'}
         </span>
-        <EngineDiagnostics diagnostics={diagnostics} />
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
       {exportOpen && output ? (

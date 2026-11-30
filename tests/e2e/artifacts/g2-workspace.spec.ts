@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { PREVIEW_ORIGIN } from '../previewOrigin';
-import { openArtifactWorkspace } from '../shellAccess';
+import { loadKotohaSample, loadTakaneSample, openArtifactWorkspace } from '../shellAccess';
 import { dumpArtifactDb, type ArtifactDbDump, type EvaluatorLike } from './helpers/idbDump';
 import { createNetworkLog, type NetworkLog } from './helpers/networkLog';
 
@@ -375,7 +375,7 @@ test('G2-E2E-03: Haruhi and the Kotoha DOCX slot record revision-based dependenc
 }) => {
   // Takane captures the source revision Haruhi will validate.
   await page.goto('#/takane');
-  await page.getByTestId('takane-sample-payment-service.spec.md').click();
+  await loadTakaneSample(page);
   await page.getByTestId('takane-tab-code').click();
   await expect(page.getByTestId('takane-output')).toContainText('def ', { timeout: 30_000 });
   await expect(page.getByTestId('artifact-status-code')).toHaveAttribute('data-state', 'current', {
@@ -391,7 +391,7 @@ test('G2-E2E-03: Haruhi and the Kotoha DOCX slot record revision-based dependenc
 
   // Kotoha: the DOCX slot follows the Markdown slot captured in the same run.
   await page.goto('#/kotoha');
-  await page.getByTestId('kotoha-sample').click();
+  await loadKotohaSample(page);
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, {
     timeout: 20_000,
   });
@@ -426,19 +426,22 @@ test('G2-E2E-03: Haruhi and the Kotoha DOCX slot record revision-based dependenc
   expect(currentRevision(tests).dependencies).toEqual([]);
   expect(source.currentRevisionId).toBeTruthy();
 
-  // The DOCX edge names the Markdown revision captured by the same run: the
-  // first revisions of both slots come from the sample adoption. A later
-  // Markdown revision must not retarget an already captured DOCX edge.
+  // The DOCX edge names the Markdown revision captured by the same run. WO-UAT-03
+  // changed how the document arrives: the sample .docx is decomposed on load (a
+  // Markdown revision with no DOCX), and the rebuild then captures the Markdown
+  // and the DOCX together, so the first DOCX revision depends on the newest
+  // Markdown revision of that rebuild rather than on the adoption's.
   const markdownRevisions = revisions
     .filter((revision) => revision.artifactId === markdown.artifactId)
     .sort((a, b) => a.ordinal - b.ordinal);
   const docxRevisions = revisions
     .filter((revision) => revision.artifactId === docx.artifactId)
     .sort((a, b) => a.ordinal - b.ordinal);
+  expect(markdownRevisions.length).toBeGreaterThanOrEqual(2);
   expect(docxRevisions[0].dependencies).toEqual([
     {
       artifactId: markdown.artifactId,
-      revisionId: markdownRevisions[0].revisionId,
+      revisionId: markdownRevisions[markdownRevisions.length - 1].revisionId,
       relation: 'derived-from',
     },
   ]);
@@ -463,7 +466,7 @@ test('G2-E2E-04: project export bundles selected revisions and verifies on impor
   page,
 }) => {
   await page.goto('#/takane');
-  await page.getByTestId('takane-sample-payment-service.spec.md').click();
+  await loadTakaneSample(page);
   await page.getByTestId('takane-tab-code').click();
   await expect(page.getByTestId('artifact-status-code')).toHaveAttribute('data-state', 'current', {
     timeout: 30_000,

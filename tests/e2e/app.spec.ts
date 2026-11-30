@@ -2,7 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clickMenuItem, expectFewShotCount, openDrawer, openInfoModal, openPromptModal, toggleTheme } from './shellAccess';
+import {
+  clickMenuItem,
+  expectFewShotCount,
+  loadKotohaSample,
+  openDrawer,
+  openInfoModal,
+  openPromptModal,
+  toggleTheme,
+} from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOADS = path.resolve(HERE, '../../../../downloads');
@@ -130,17 +138,26 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('prompt-modal')).toHaveCount(0);
 
-    // Drawer push layout: rail left of the split panes, output right of input.
+    // WO-UAT-03 §2: the drawer overlays the input pane instead of pushing the
+    // split, so the panes keep the geometry they had while it was closed.
+    const inputBefore = await page.getByTestId('pane-shiori-input').boundingBox();
+    const divider = await page.getByTestId('pane-divider').boundingBox();
+    const outputBefore = await page.getByTestId('pane-shiori-output').boundingBox();
     await openDrawer(page);
     await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'open');
+    // The overlay slides in; measure after it has arrived.
+    await expect
+      .poll(async () => (await page.getByTestId('workspace-drawer').boundingBox())?.x ?? -999)
+      .toBeGreaterThanOrEqual(0);
     const rail = await page.getByTestId('workspace-rail').boundingBox();
     const input = await page.getByTestId('pane-shiori-input').boundingBox();
-    const divider = await page.getByTestId('pane-divider').boundingBox();
     const output = await page.getByTestId('pane-shiori-output').boundingBox();
-    expect(rail && input && divider && output).toBeTruthy();
-    if (rail && input && divider && output) {
-      expect(rail.x + rail.width).toBeLessThanOrEqual(input.x + 1);
-      expect(input.x + input.width).toBeLessThanOrEqual(divider.x + 1);
+    expect(rail && input && divider && output && inputBefore && outputBefore).toBeTruthy();
+    if (rail && input && divider && output && inputBefore && outputBefore) {
+      expect(rail.x, 'the drawer starts at the left edge').toBeLessThanOrEqual(2);
+      expect(rail.x + rail.width, 'the drawer covers the input pane').toBeGreaterThan(input.x);
+      expect(input).toEqual(inputBefore);
+      expect(output).toEqual(outputBefore);
       expect(divider.x + divider.width).toBeLessThanOrEqual(output.x + 1);
       expect(output.x).toBeGreaterThan(input.x + input.width - 2);
     }
@@ -264,9 +281,10 @@ test.describe('HD2Lab Aomatsukan live application', () => {
   test('Kotoha round-trips a sample docx through Markdown', async ({ page }) => {
     watch(page);
     await openTool(page, 'kotoha');
-    await page.getByTestId('kotoha-sample').click();
+    // WO-UAT-03 §5: the sample is a workspace project whose .docx is a real file.
+    await loadKotohaSample(page);
     const editor = page.getByTestId('source-editor');
-    await expect(editor).toHaveValue(/# Kotoha Round-Trip Sample/);
+    await expect(editor).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
     const inspector = page.getByTestId('kotoha-panel');
     await expect(inspector).toContainText('見出し1の色');
     await expect(inspector).toContainText('ヘッダー保持済み');
@@ -343,8 +361,10 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await openTool(page, 'shiori');
     await expect(page.getByTestId('shiori-preview')).toBeVisible();
     await openTool(page, 'takane');
-    await page.getByTestId('takane-load-shiori').click();
-    await expect(page.locator('.toast')).toContainText('枝織の最新仕様書を読み込みました');
+    // WO-UAT-03 §6: the hand-off moved from the source header to the drawer.
+    await openDrawer(page);
+    await page.getByTestId('drawer-shiori-latest').click();
+    await expect(page.getByTestId('source-editor')).toHaveValue(/PaymentService/, { timeout: 15_000 });
     await expect(page.getByTestId('takane-preview')).toContainText('PaymentService.charge');
   });
 
@@ -409,7 +429,7 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await expect(rail).toBeVisible();
 
     await expect(rail.getByTestId('workspace-open')).toBeVisible();
-    await page.getByTestId('workspace-open-files').setInputFiles([MCU_FILE, SPEC_FILE]);
+    await page.getByTestId('workspace-open-files').locator('input[type="file"]').setInputFiles([MCU_FILE, SPEC_FILE]);
     await expect(rail.getByTestId('workspace-tree')).toContainText('gpio_emitter_mcu.c');
     await expect(rail.getByTestId('workspace-tree')).toContainText('payment-service.spec.md');
 
@@ -420,14 +440,19 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     // Attach as a few-shot example, then open it into the centre pane.
     await rail.getByTestId('workspace-attach').first().click();
     await expectFewShotCount(page, '(1)');
+    await openDrawer(page);
 
     await rail.getByTestId('workspace-file').first().click();
     await expect(page.getByTestId('source-editor')).toHaveValue(/GpioConfig/);
+    // WO-UAT-03 §2: opening a file dismisses the overlay drawer.
+    await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
     await page.screenshot({ path: path.join(DOWNLOADS, 'adop0001_workspace_pc.png') });
     await page.screenshot({ path: path.join(DOWNLOADS, 'adop0001_pc_studio_3col.png') });
 
     // Closing the drawer keeps the panel mounted (§3 state retention): the
     // folder, the tree and the work data are still there on reopen.
+    await openDrawer(page);
+    await expect(page.getByTestId('workspace-rail')).toBeVisible();
     await page.getByTestId('workspace-collapse').click();
     await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
     await expect(page.getByTestId('workspace-rail')).toBeHidden();

@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergedTableDocx } from '../fixtures/docx-fixtures';
+import { loadKotohaSample, openDrawer, openWorkspaceFile, openWorkspaceFiles } from './shellAccess';
 import { openPromptModal } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -149,24 +150,25 @@ test.describe('Phase 5A — stabilization', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/shiori');
-    const input = page.getByTestId('shiori-open').locator('input[type="file"]');
 
-    await input.setInputFiles({
-      name: 'large.ts',
-      mimeType: 'text/plain',
-      buffer: Buffer.from(`// ${'x'.repeat(2 * 1024 * 1024 + 1024)}`),
-    });
+    // WO-UAT-03 §6: a large source also arrives through the workspace.
+    await openWorkspaceFiles(page, [
+      { name: 'large.ts', mimeType: 'text/plain', buffer: Buffer.from(`// ${'x'.repeat(2 * 1024 * 1024 + 1024)}`) },
+    ]);
+    await openWorkspaceFile(page, 'large.ts');
+    await expect(page.getByTestId('status-message')).toHaveAttribute('data-state', 'ok', { timeout: 30_000 });
+    // The diagnosis is an output-header action now; its content is unchanged.
+    await page.getByTestId('diagnostics-open').click();
     const diagnostics = page.getByTestId('engine-diagnostics');
     await expect(diagnostics).toBeVisible({ timeout: 30_000 });
     await expect(diagnostics).toContainText('警告');
     await expect(diagnostics).toContainText('MB');
-    await expect(page.getByTestId('status-message')).toHaveAttribute('data-state', 'ok');
+    await page.getByTestId('diagnostics-close').click();
 
-    await input.setInputFiles({
-      name: 'huge.ts',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('y'.repeat(8 * 1024 * 1024 + 1)),
-    });
+    await openWorkspaceFiles(page, [
+      { name: 'huge.ts', mimeType: 'text/plain', buffer: Buffer.from('y'.repeat(8 * 1024 * 1024 + 1)) },
+    ]);
+    await openWorkspaceFile(page, 'huge.ts');
     await expect(page.getByTestId('pane-shiori-output')).toContainText('大きすぎます', { timeout: 30_000 });
     await expect(page.getByTestId('status-message')).toHaveAttribute('data-state', 'error');
   });
@@ -175,8 +177,8 @@ test.describe('Phase 5A — stabilization', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 20_000 });
+    await loadKotohaSample(page);
+    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
     await expect(page.getByTestId('kotoha-storage')).toContainText('保存', { timeout: 15_000 });
 
     const [download] = await Promise.all([
@@ -213,7 +215,9 @@ test.describe('Phase 5A — stabilization', () => {
 }`);
     await expect(page.getByTestId('shiori-preview')).toBeVisible({ timeout: 20_000 });
 
-    await page.getByTestId('pane-shiori-input').getByRole('button', { name: 'クリア' }).click();
+    // WO-UAT-03 §6: Clear moved to the app menu; the logic it triggers is the same.
+    await page.getByTestId('kebab-button').click();
+    await page.getByTestId('clear-input').click();
     // Clearing is the newest state: it releases busy without waiting for the run (FIX-006).
     await expect(page.getByTestId('status-message')).toHaveAttribute('data-state', 'ok');
     await expect(page.getByTestId('pane-shiori-output')).toContainText('まだ仕様書がありません');
@@ -227,8 +231,8 @@ test.describe('Phase 5A — stabilization', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 20_000 });
+    await loadKotohaSample(page);
+    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
 
     const [built] = await Promise.all([page.waitForEvent('download'), page.getByTestId('kotoha-rebuild').click()]);
     await built.cancel().catch(() => undefined);
@@ -259,36 +263,33 @@ test.describe('Phase 5A — stabilization', () => {
     await expect(page.getByTestId('export-feedback')).toHaveAttribute('data-kind', 'ok');
   });
 
-  test('FIX-020: a picked file is consumed so the same file can be picked again', async ({ page }) => {
+  test('FIX-020: the same file name can be loaded again from the workspace', async ({ page }) => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/shiori');
-    const input = page.getByTestId('shiori-open').locator('input[type="file"]');
     const editor = page.getByTestId('source-editor');
 
-    await input.setInputFiles({
-      name: 'retry.ts',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('export function first(): number {\n  return 1;\n}\n'),
-    });
+    // The workspace picker is cleared after every adopt, so re-opening a file with
+    // the same name hands over the new bytes instead of silently doing nothing.
+    await openWorkspaceFiles(page, [
+      { name: 'retry.ts', mimeType: 'text/plain', buffer: Buffer.from('export function first(): number {\n  return 1;\n}\n') },
+    ]);
+    await openWorkspaceFile(page, 'retry.ts');
     await expect(editor).toHaveValue(/export function first/);
-    await expect(input).toHaveValue('');
 
-    await input.setInputFiles({
-      name: 'retry.ts',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('export function second(): string {\n  return "two";\n}\n'),
-    });
+    await openWorkspaceFiles(page, [
+      { name: 'retry.ts', mimeType: 'text/plain', buffer: Buffer.from('export function second(): string {\n  return "two";\n}\n') },
+    ]);
+    await openWorkspaceFile(page, 'retry.ts');
     await expect(editor).toHaveValue(/export function second/);
-    await expect(input).toHaveValue('');
   });
 
   test('PATCH-001: an edit drops a pending approval and the previous artifact', async ({ page }) => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 20_000 });
+    await loadKotohaSample(page);
+    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
     await expect(page.getByTestId('kotoha-storage')).toContainText('保存', { timeout: 15_000 });
 
     const [built] = await Promise.all([page.waitForEvent('download'), page.getByTestId('kotoha-rebuild').click()]);
@@ -296,7 +297,8 @@ test.describe('Phase 5A — stabilization', () => {
     await expect(page.getByTestId('kotoha-roundtrip')).toBeVisible({ timeout: 20_000 });
 
     // A document with preserved content asks for approval before replacing this one.
-    await page.getByTestId('kotoha-file').setInputFiles(path.join(FIXTURES, 'merged.docx'));
+    await openWorkspaceFiles(page, [path.join(FIXTURES, 'merged.docx')]);
+    await openWorkspaceFile(page, 'merged.docx');
     await expect(page.getByTestId('kotoha-loss-dialog')).toBeVisible({ timeout: 20_000 });
 
     // A human edit starts a new epoch: the approval, the rebuilt .docx and the
@@ -327,8 +329,8 @@ test.describe('Phase 5A — stabilization', () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 20_000 });
+    await loadKotohaSample(page);
+    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
     await expect(page.getByTestId('kotoha-storage')).toContainText('保存', { timeout: 15_000 });
 
     await page.evaluate(() => {
@@ -400,7 +402,7 @@ test.describe('Phase 5A — stabilization', () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
+    await loadKotohaSample(page);
     await expect(page.getByTestId('kotoha-storage')).toContainText('保存', { timeout: 20_000 });
 
     const [bundle] = await Promise.all([
@@ -414,7 +416,8 @@ test.describe('Phase 5A — stabilization', () => {
     await page.evaluate(() => {
       (window as unknown as { __failIdb?: boolean }).__failIdb = true;
     });
-    await page.getByTestId('kotoha-bundle-file').setInputFiles(bundlePath);
+    await openWorkspaceFiles(page, [bundlePath]);
+    await openWorkspaceFile(page, 'exported.kotoha.json');
 
     // The import works from memory, but the failed persistence must survive the
     // success toast instead of being overwritten (PATCH-002).
@@ -466,7 +469,7 @@ test.describe('Phase 5A — stabilization', () => {
     await page.addInitScript(() => {
       const original = File.prototype.text;
       File.prototype.text = function (this: File) {
-        const delay = this.name.startsWith('slow') ? 600 : 0;
+        const delay = this.name.startsWith('slow') ? 1_500 : 0;
         return new Promise<string>((resolve, reject) => {
           setTimeout(() => void original.call(this).then(resolve, reject), delay);
         });
@@ -474,21 +477,32 @@ test.describe('Phase 5A — stabilization', () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/shiori');
-    const input = page.getByTestId('shiori-open').locator('input[type="file"]');
     const editor = page.getByTestId('source-editor');
+    const filter = page.getByTestId('workspace-filter');
 
-    await input.setInputFiles({
+    // The first read is slow (600 ms in the init script above); the second pick
+    // lands while it is still running and must win.
+    await openDrawer(page);
+    const workspaceInput = page.getByTestId('workspace-open-files').locator('input[type="file"]');
+    await workspaceInput.setInputFiles({
       name: 'slow-first.ts',
       mimeType: 'text/plain',
       buffer: Buffer.from('export function slowFirst(): string {\n  return "slow";\n}\n'),
     });
-    await input.setInputFiles({
+    await filter.fill('slow-first.ts');
+    await page.locator('[data-testid="workspace-file"][data-path="slow-first.ts"]').click();
+
+    await openDrawer(page);
+    await workspaceInput.setInputFiles({
       name: 'fast-second.ts',
       mimeType: 'text/plain',
       buffer: Buffer.from('export function fastSecond(): string {\n  return "fast";\n}\n'),
     });
+    await filter.fill('fast-second.ts');
+    await page.locator('[data-testid="workspace-file"][data-path="fast-second.ts"]').click();
+    await filter.fill('');
 
-    await expect(editor).toHaveValue(/export function fastSecond/);
+    await expect(editor).toHaveValue(/export function fastSecond/, { timeout: 10_000 });
     // The slower first read resolves later and must be dropped.
     await page.waitForTimeout(1_200);
     await expect(editor).toHaveValue(/export function fastSecond/);

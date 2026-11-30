@@ -7,6 +7,7 @@
  * the written file matches the stored content, revision and export row.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { loadTakaneSample } from '../shellAccess';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,7 +73,7 @@ test.beforeAll(() => {
 
 async function waitForScaffold(page: Page) {
   await page.goto('#/takane');
-  await page.getByTestId('takane-sample-payment-service.spec.md').click();
+  await loadTakaneSample(page);
   await page.getByTestId('takane-tab-code').click();
   await expect(page.getByTestId('takane-output')).toContainText('def ', { timeout: 30_000 });
   const badge = page.getByTestId('artifact-status-code');
@@ -176,7 +177,7 @@ test('ART-E2E-15: a stale input refuses a non-current-language export without wr
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.clock.pauseAt(new Date('2026-01-01T00:00:00Z'));
   await page.goto('#/takane');
-  await page.getByTestId('takane-sample-payment-service.spec.md').click();
+  await loadTakaneSample(page);
   await page.getByTestId('takane-tab-code').click();
   await page.clock.runFor(2_000);
   await expect(page.getByTestId('takane-output')).toContainText('def ', { timeout: 30_000 });

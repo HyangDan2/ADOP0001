@@ -5,11 +5,15 @@ import { FewShotModal } from './components/FewShotModal';
 import { PromptModal } from './components/PromptModal';
 import { ShellActionsContext } from './lib/shellActions';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
+import { SampleProjectModal } from './components/SampleProjectModal';
 import { StatusDropdown } from './components/StatusDropdown';
 import { ConnectionSettingsModal } from './components/ConnectionSettingsModal';
 import { TOOLS, toolFromHash, type ToolMeta } from './adapters/registry';
 import type { ToolId } from './adapters/types';
-import { publishOpenedFile, type OpenedFile } from './lib/fileBus';
+import { publishClearInput, publishOpenedFile, publishOpenStart, type OpenedFile } from './lib/fileBus';
+import { readShioriRecord, shioriRecordFile } from './lib/shioriHandoff';
+import type { LoadSampleResult } from './lib/sampleLoader';
+import type { SampleProject } from './lib/sampleProjects';
 import { activeExampleCounts } from './lib/fewShotStore';
 import { resetAllDrafts } from './lib/drafts';
 import { ShioriTool } from './tools/shiori/ShioriTool';
@@ -65,10 +69,13 @@ export default function App() {
   const [artifactWorkspaceOpen, setArtifactWorkspaceOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(initialDrawer);
+  const [sampleOpen, setSampleOpen] = useState(false);
+  const [shioriLatestAvailable, setShioriLatestAvailable] = useState(false);
   const [counts, setCounts] = useState<Record<ToolId, number>>(ZERO_COUNTS);
   const [fewShotVersion, setFewShotVersion] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (IS_BETA_BUILD) document.title = `[BETA] ${document.title}`;
@@ -128,6 +135,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // The drawer's 枝織 entry is only worded as available when a record exists.
+    if (drawerOpen) setShioriLatestAvailable(Boolean(readShioriRecord()));
+  }, [drawerOpen, tool.id]);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setMenuOpen(false);
@@ -137,6 +149,7 @@ export default function App() {
         setConnectionOpen(false);
         setArtifactWorkspaceOpen(false);
         setProjectOpen(false);
+        setSampleOpen(false);
       }
       if (event.key === '?' && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement)) {
         setInfoTab('overview');
@@ -216,6 +229,25 @@ export default function App() {
   const openFromWorkspace = (targetTool: ToolId, payload: OpenedFile) => {
     if (targetTool !== tool.id) go(targetTool);
     publishOpenedFile(targetTool, payload);
+  };
+
+  /** WO-UAT-03 §5: the 枝織 → 貴音 hand-off lives in the drawer now. */
+  const openShioriLatest = () => {
+    const record = readShioriRecord();
+    if (!record) {
+      setDrawerOpen(true);
+      return;
+    }
+    openFromWorkspace('takane', shioriRecordFile(record));
+    setDrawerOpen(false);
+  };
+
+  const sampleLoaded = (result: LoadSampleResult, project: SampleProject) => {
+    setSampleOpen(false);
+    setDrawerOpen(true);
+    setSampleNotice(
+      `${project.root}/ を読み込みました（${result.files} ファイル · 索引 ${result.indexedFiles} ファイル · シンボル ${result.symbols}）。エクスプローラーでファイルを選ぶと入力に読み込まれます。`,
+    );
   };
 
   const openInfo = (tab: InfoTab) => {
@@ -368,6 +400,20 @@ export default function App() {
                 {/* WO-UAT-02 §1: the artifact workspace and project analysis are reachable
                     from the drawer only, so the menu no longer duplicates those entries. */}
                 <div className="menu-group">作業データ</div>
+                {/* WO-UAT-03 §6: clearing is still an edit — it just lives in the
+                    app menu now that the source header keeps only the prompt button. */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    publishClearInput(tool.id);
+                  }}
+                  data-testid="clear-input"
+                >
+                  <span className="menu-jp">クリア</span>
+                  <span>このツールの入力をクリア</span>
+                </button>
                 <button type="button" role="menuitem" onClick={() => void resetDrafts()} disabled={resetBusy} data-testid="reset-drafts">
                   <span className="menu-jp">初期化</span>
                   <span>{resetBusy ? '初期化しています…' : resetError ? '下書きの破棄を再試行' : '下書きをすべて破棄'}</span>
@@ -408,10 +454,14 @@ export default function App() {
           open={drawerOpen}
           activeToolId={tool.id}
           onOpenFile={openFromWorkspace}
+          onOpenStart={publishOpenStart}
           onFewShotAdded={refreshCounts}
           onClose={() => setDrawerOpen(false)}
+          onOpenSamples={() => setSampleOpen(true)}
           onOpenArtifacts={() => setArtifactWorkspaceOpen(true)}
           onOpenProject={() => setProjectOpen(true)}
+          onOpenShioriLatest={openShioriLatest}
+          shioriLatestAvailable={shioriLatestAvailable}
         />
 
         <main className="workspace" key={`${tool.id}:${draftEpoch}`}>
@@ -440,6 +490,20 @@ export default function App() {
         onClose={() => setArtifactWorkspaceOpen(false)}
       />
       <ProjectIntelligencePanel open={projectOpen} onClose={() => setProjectOpen(false)} />
+      <SampleProjectModal
+        open={sampleOpen}
+        activeToolId={tool.id}
+        onClose={() => setSampleOpen(false)}
+        onLoaded={sampleLoaded}
+      />
+      {sampleNotice ? (
+        <div className="toast toast-wide" role="status" data-testid="sample-notice">
+          {sampleNotice}
+          <button type="button" className="btn btn-sm" onClick={() => setSampleNotice(null)}>
+            閉じる
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

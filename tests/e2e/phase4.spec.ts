@@ -14,6 +14,7 @@
  * file (the push is refused with `without workflows permission`).
  */
 import { expect, test, type Page } from '@playwright/test';
+import { loadTakaneSample } from './shellAccess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -115,7 +116,8 @@ test.describe('Phase 4 — final QA gate', () => {
 
     // Takane: the generated source for each target, from a specification.
     await page.getByTestId('tab-takane').click();
-    await page.getByTestId('takane-sample-payment-service.spec.md').click();
+    // WO-UAT-03: the specification sample is a workspace project file.
+    await loadTakaneSample(page);
     await page.getByTestId('takane-tab-code').click();
     const takaneCode = page.getByTestId('takane-output').locator('pre.code-view');
     await expect.poll(async () => (await takaneCode.innerText()).length, { timeout: 30_000 }).toBeGreaterThan(50);

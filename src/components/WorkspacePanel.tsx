@@ -1,12 +1,21 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolId } from '../adapters/types';
-import { CODE_FILE_ACCEPT, DOCX_FILE_ACCEPT, FEW_SHOT_FILE_ACCEPT, isBinaryFile, languageTagFor, targetToolForFile } from '../lib/fileKinds';
+import {
+  CODE_FILE_ACCEPT,
+  DOCX_FILE_ACCEPT,
+  FEW_SHOT_FILE_ACCEPT,
+  extensionOf,
+  isBinaryFile,
+  languageTagFor,
+  swapExtension,
+  targetToolForFile,
+} from '../lib/fileKinds';
 import { openedFileFrom, type OpenedFile } from '../lib/fileBus';
 import { readSourceFile } from '../lib/fileInput';
 import { createLatestGuard } from '../lib/latestOnly';
 import { saveExample } from '../lib/fewShotStore';
+import { detectLanguage } from '../engine/parser';
 import {
-  buildWorkspaceTree,
   countWorkspaceFiles,
   defaultExpanded,
   filesFromInput,
@@ -15,23 +24,44 @@ import {
   type WorkspaceFileNode,
   type WorkspaceNode,
 } from '../lib/workspace';
+import {
+  adoptWorkspace,
+  renameWorkspaceFile,
+  useWorkspace,
+  workspaceEntryAt,
+  workspaceFileAt,
+} from '../lib/workspaceStore';
 
 const MAX_ATTACH_BYTES = 512 * 1024;
+
+/** Languages the workspace may relabel a file to (WO-UAT-03 §3 manual override). */
+const OVERRIDE_LANGUAGES = ['typescript', 'javascript', 'python', 'java', 'go', 'c', 'cpp', 'csharp'] as const;
+const OVERRIDE_EXTENSION: Record<(typeof OVERRIDE_LANGUAGES)[number], string> = {
+  typescript: 'ts',
+  javascript: 'js',
+  python: 'py',
+  java: 'java',
+  go: 'go',
+  c: 'c',
+  cpp: 'cpp',
+  csharp: 'cs',
+};
 
 export function WorkspacePanel(props: {
   activeToolId: ToolId;
   onOpenFile: (targetTool: ToolId, payload: OpenedFile) => void;
+  /** Announces that a read started, so the pane's arbiter can outrank it (WO-02). */
+  onOpenStart: (targetTool: ToolId) => void;
   onFewShotAdded: () => void;
   onCollapse: () => void;
 }) {
-  const [rootName, setRootName] = useState<string | null>(null);
-  const [tree, setTree] = useState<WorkspaceNode[]>([]);
-  const [files, setFiles] = useState<Map<string, File>>(new Map());
+  const workspace = useWorkspace();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   /**
    * INT-008: reading a file is asynchronous. If the operator clicks another file
    * (or opens another folder) while the first read is in flight, the older read
@@ -39,6 +69,16 @@ export function WorkspacePanel(props: {
    * newest token may hand a payload to the tool pane.
    */
   const readGuard = useMemo(() => createLatestGuard(), []);
+  /** The tree identity a folder/sample load last produced, so expansion resets once. */
+  const treeRef = useRef<WorkspaceNode[] | null>(null);
+
+  useEffect(() => {
+    if (treeRef.current === workspace.tree) return;
+    treeRef.current = workspace.tree;
+    setExpanded(defaultExpanded(workspace.tree, 2));
+    if (selectedPath && !workspaceEntryAt(selectedPath)) setSelectedPath(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace.tree]);
 
   const announce = (message: string) => {
     setFeedback(message);
@@ -48,15 +88,10 @@ export function WorkspacePanel(props: {
   const adopt = (name: string, entries: { path: string; file: File }[]) => {
     // A new folder invalidates any read that started against the old one.
     readGuard.invalidate();
-    const nextFiles = new Map<string, File>();
-    for (const entry of entries) nextFiles.set(entry.path, entry.file);
-    setFiles(nextFiles);
-    setRootName(name);
-    const built = buildWorkspaceTree(entries.map((entry) => ({ path: entry.path, size: entry.file.size })));
-    setTree(built);
-    setExpanded(defaultExpanded(built, 1));
+    adoptWorkspace({ rootName: name, entries, projectId: 'workspace', origin: 'folder' });
+    setSelectedPath(null);
     setError(null);
-    announce(`${name} を読み込みました（${countWorkspaceFiles(built)} ファイル）`);
+    announce(`${name} を読み込みました（${entries.length} ファイル）`);
   };
 
   const clickFolderInput = () => document.getElementById('workspace-folder-fallback')?.click();
@@ -88,17 +123,25 @@ export function WorkspacePanel(props: {
   const toggleDir = (path: string) => setExpanded((current) => ({ ...current, [path]: !current[path] }));
 
   const openFile = async (node: WorkspaceFileNode) => {
-    const file = files.get(node.path);
+    const file = workspaceFileAt(node.path);
     if (!file) {
       setError('このファイルは読み込めませんでした。フォルダを開き直してください。');
       return;
     }
     const token = readGuard.next();
+    const target = targetToolForFile(node.path, props.activeToolId);
+    // The pane numbers this moment in its own arbiter: typing while the read is
+    // still running wins, exactly as it did with the in-pane file picker.
+    props.onOpenStart(target);
     try {
       const payload = await openedFileFrom(file, node.path);
       // A newer click (or a new folder) happened while this read was running.
       if (!readGuard.current(token)) return;
-      props.onOpenFile(targetToolForFile(node.path, props.activeToolId), payload);
+      setSelectedPath(node.path);
+      props.onOpenFile(target, payload);
+      // The drawer overlays the input panel, so it gets out of the way once the
+      // file is handed over; the project, the filter and the selection stay.
+      props.onCollapse();
     } catch {
       if (!readGuard.current(token)) return;
       setError(`ファイルを読み取れませんでした（${node.name}）。フォルダを開き直してください。`);
@@ -106,7 +149,7 @@ export function WorkspacePanel(props: {
   };
 
   const attachFewShot = async (node: WorkspaceFileNode) => {
-    const file = files.get(node.path);
+    const file = workspaceFileAt(node.path);
     if (!file) return;
     if (isBinaryFile(node.path)) {
       setError('バイナリ文書は Few-shot 例として保存できません。');
@@ -133,7 +176,24 @@ export function WorkspacePanel(props: {
     announce(`${node.name} を Few-shot 例に追加しました`);
   };
 
-  const visible = filterWorkspaceTree(tree, filter);
+  const visible = filterWorkspaceTree(workspace.tree, filter);
+  const selected = selectedPath ? workspaceEntryAt(selectedPath) ?? null : null;
+  const selectedLanguage = selected ? detectLanguage(selected.path, '') : null;
+  const canRelabel = Boolean(selected) && !isBinaryFile(selected!.path) && extensionOf(selected!.path) !== 'md';
+
+  const relabel = (language: (typeof OVERRIDE_LANGUAGES)[number]) => {
+    if (!selected) return;
+    const slash = selected.path.lastIndexOf('/');
+    const dir = slash >= 0 ? selected.path.slice(0, slash + 1) : '';
+    const nextPath = `${dir}${swapExtension(selected.path.slice(dir.length), OVERRIDE_EXTENSION[language])}`;
+    const renamed = renameWorkspaceFile(selected.path, nextPath);
+    if (!renamed) {
+      setError('同じ名前のファイルが既にあるため、言語を変更できませんでした。');
+      return;
+    }
+    setSelectedPath(nextPath);
+    announce(`${nextPath.split('/').pop()} に変更しました（開き直すと反映されます）`);
+  };
 
   const renderNodes = (nodes: WorkspaceNode[], depth: number) =>
     nodes.map((node) =>
@@ -157,7 +217,7 @@ export function WorkspacePanel(props: {
           {expanded[node.path] || filter.trim() ? <div className="ws-children">{renderNodes(node.children, depth + 1)}</div> : null}
         </div>
       ) : (
-        <div key={node.path} className="ws-file-row">
+        <div key={node.path} className={`ws-file-row${node.path === selectedPath ? ' active' : ''}`}>
           <button
             type="button"
             className="ws-file"
@@ -247,21 +307,59 @@ export function WorkspacePanel(props: {
       </label>
 
       <div className="ws-tree" data-testid="workspace-tree">
-        {rootName ? (
+        {workspace.rootName ? (
           <>
-            <div className="ws-root">
-              <span>{rootName}</span>
-              <span>{countWorkspaceFiles(tree)} ファイル</span>
+            <div className="ws-root" data-testid="workspace-project">
+              <span>{workspace.rootName}</span>
+              <span>{countWorkspaceFiles(workspace.tree)} ファイル</span>
             </div>
             {visible.length ? renderNodes(visible, 0) : <p className="ws-empty">一致するファイルがありません。</p>}
           </>
         ) : (
-          <div className="ws-empty">
-            <p>フォルダを開くと、ファイルをここから開いたり Few-shot 例に追加したりできます。</p>
+          <div className="ws-empty" data-testid="workspace-empty">
+            <p>フォルダを開くか、下の「例」からサンプルプロジェクトを読み込むと、ここからファイルを開いたり Few-shot 例に追加したりできます。</p>
             <p className="ws-hint">node_modules · .git · dist · build · .next は自動で除外します。</p>
           </div>
         )}
       </div>
+
+      {selected ? (
+        <div className="ws-props" data-testid="workspace-props">
+          <div className="ws-props-row">
+            <span className="ws-props-label">選択中</span>
+            <span className="ws-props-path" title={selected.path}>
+              {selected.path}
+            </span>
+          </div>
+          <div className="ws-props-row">
+            <label className="ws-props-lang">
+              言語
+              <select
+                value={selectedLanguage ?? 'unknown'}
+                onChange={(event) => relabel(event.target.value as (typeof OVERRIDE_LANGUAGES)[number])}
+                disabled={!canRelabel}
+                aria-label="ファイルの言語"
+                data-testid="workspace-language"
+              >
+                {(selectedLanguage && !(OVERRIDE_LANGUAGES as readonly string[]).includes(selectedLanguage)
+                  ? [selectedLanguage]
+                  : []
+                ).map((value) => (
+                  <option key={value} value={value} disabled>
+                    {value}（拡張子から自動判定）
+                  </option>
+                ))}
+                {OVERRIDE_LANGUAGES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="muted">{Math.max(1, Math.round(selected.file.size / 1024))} KB</span>
+          </div>
+        </div>
+      ) : null}
 
       <div className="ws-foot">
         <span>クリックで開く · クリップで Few-shot</span>

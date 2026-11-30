@@ -11,7 +11,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clickMenuItem, openPromptModal, toggleTheme } from './shellAccess';
+import {
+  clickMenuItem,
+  loadKotohaSample,
+  loadSampleProject,
+  openPromptModal,
+  openWorkspaceFile,
+  openWorkspaceFiles,
+  toggleTheme,
+} from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOADS = path.resolve(HERE, '../../../../downloads');
@@ -191,9 +199,9 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
+    await loadKotohaSample(page);
     const editor = page.getByTestId('source-editor');
-    await expect(editor).toHaveValue(/# Kotoha Round-Trip Sample/);
+    await expect(editor).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
 
     // Editing the markdown leaves the rebuilt .docx stale: exporting it now must
     // fail loudly instead of announcing a document that does not carry the edit.
@@ -269,7 +277,9 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     expect(go).toContain('t.Run(');
 
     await page.getByTestId('haruhi-framework').selectOption('junit5');
-    await page.getByTestId('pane-haruhi-input').getByRole('button', { name: /Java · InvoiceService/ }).first().click();
+    // WO-UAT-03 §1: the Java example is a workspace project, not a pane button.
+    await loadSampleProject(page, { tool: 'haruhi', type: 'code', language: 'java', project: 'haruhi-invoice-service' });
+    await openWorkspaceFile(page, 'invoice-service/src/main/java/com/hd2lab/billing/InvoiceService.java');
     await expect(page.getByTestId('haruhi-output')).toContainText('class InvoiceServiceTest', { timeout: 20_000 });
     const java = await page.getByTestId('haruhi-output').innerText();
     expect(java).not.toContain('assertTrue(true)');
@@ -290,11 +300,8 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     await page.getByTestId('haruhi-framework').selectOption('pytest');
     // A Python source is needed for the pytest emitter; opening it as a file also
     // sets the module name, which becomes the import path (`from ledger import`).
-    await page.getByTestId('haruhi-open').setInputFiles({
-      name: 'ledger.py',
-      mimeType: 'text/x-python',
-      buffer: Buffer.from(PY_SOURCE, 'utf8'),
-    });
+    await openWorkspaceFiles(page, [{ name: 'ledger.py', mimeType: 'text/x-python', buffer: Buffer.from(PY_SOURCE, 'utf8') }]);
+    await openWorkspaceFile(page, 'ledger.py');
     const pytestOutput = page.getByTestId('haruhi-output');
     await expect(pytestOutput).toContainText('from ledger import Ledger', { timeout: 20_000 });
     await expect(pytestOutput).toContainText('with pytest.raises(ValueError):');
@@ -497,7 +504,7 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
 
   /* ---------- DATA-001: samples ---------- */
 
-  test('DATA-001: every sample is a working example and switching keeps draft and language in step', async ({ page }) => {
+  test('DATA-001: every sample project is a working example and the language follows the file', async ({ page }) => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/shiori');
@@ -506,40 +513,35 @@ test.describe('Phase 3 — analysis, UI and data hardening', () => {
     const preview = page.getByTestId('shiori-preview');
     await expect(preview).toContainText('Contract table');
 
-    const samples = await page.getByTestId('pane-shiori-input').locator('button.btn-sm').allInnerTexts();
-    expect(samples.length).toBeGreaterThanOrEqual(5);
-    expect(samples.some((label) => label.includes('ResultPipeline'))).toBe(true);
-    expect(samples.some((label) => label.includes('JobQueue'))).toBe(true);
-    expect(samples.some((label) => label.includes('AsyncRepository'))).toBe(true);
-
-    const cases: { label: string; language: string; file: string }[] = [
-      { label: 'Python · AsyncRepository', language: 'Python', file: 'async_repository.py' },
-      { label: 'Java · InvoiceService', language: 'Java', file: 'InvoiceService.java' },
-      { label: 'JavaScript · JobQueue', language: 'JavaScript', file: 'job-queue.js' },
-      { label: 'Go · billing service', language: 'Go', file: 'billing_service.go' },
-      { label: 'TypeScript · ResultPipeline', language: 'TypeScript', file: 'result-pipeline.ts' },
+    // WO-UAT-03 §1/§3: samples are projects in the workspace, chosen in the modal.
+    const cases: { project: string; language: string; file: string; entry: string; detected: string }[] = [
+      { project: 'shiori-async-repository', language: 'python', file: 'async_repository.py', entry: 'async-repository/src/async_repository.py', detected: 'Python' },
+      { project: 'shiori-invoice-service', language: 'java', file: 'InvoiceService.java', entry: 'invoice-service/src/main/java/com/hd2lab/billing/InvoiceService.java', detected: 'Java' },
+      { project: 'shiori-job-queue', language: 'javascript', file: 'job-queue.js', entry: 'job-queue/src/job-queue.js', detected: 'JavaScript' },
+      { project: 'shiori-billing-service', language: 'go', file: 'service.go', entry: 'billing-service/internal/billing/service.go', detected: 'Go' },
+      { project: 'shiori-result-pipeline', language: 'typescript', file: 'result-pipeline.ts', entry: 'result-pipeline/src/result-pipeline.ts', detected: 'TypeScript' },
     ];
     for (const item of cases) {
-      await page.getByTestId('pane-shiori-input').getByRole('button', { name: item.label, exact: true }).click();
-      // The footer must follow the sample: same language, same file name.
+      await loadSampleProject(page, { tool: 'shiori', type: 'code', language: item.language, project: item.project });
+      await openWorkspaceFile(page, item.entry);
+      // The footer must follow the file: same name as the entry file.
       await expect(footer).toContainText(item.file);
-      // The specification names the detected language; a sample whose syntax and
-      // file name disagree would show up here.
+      // The page header carries no language dropdown any more; the language comes
+      // from the extension, and a mismatch would show up in the specification.
       await page.getByTestId('shiori-tab-markdown').click();
-      await expect(page.getByTestId('shiori-markdown')).toContainText(`Language**: ${item.language}`, {
+      await expect(page.getByTestId('shiori-markdown')).toContainText(`Language**: ${item.detected}`, {
         timeout: 20_000,
       });
       await page.getByTestId('shiori-tab-preview').click();
       await expect(preview).toContainText('Contract table', { timeout: 20_000 });
       const value = await editor.inputValue();
-      expect(value.split('\n').length, item.label).toBeGreaterThan(15);
+      expect(value.split('\n').length, item.project).toBeGreaterThan(15);
     }
 
     // The choice survives a tool switch (APP-001) and a reload (REG-02).
-    await page.getByTestId('pane-shiori-input').getByRole('button', { name: /Go · billing service/ }).click();
     const goSource = await editor.inputValue();
-    await openTool(page, 'yayoi');
-    await page.getByTestId('tab-shiori').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(goSource);
+    await page.goto('#/yayoi');
+    await page.goto('#/shiori');
+    await expect(page.getByTestId('source-editor')).toHaveValue(goSource, { timeout: 15_000 });
   });
 });

@@ -44,6 +44,12 @@ interface Props<K extends ToolId> {
   localOutput: ToolOutput<K> | null;
   targetLanguage?: string;
   onApplied(output: ToolOutput<K>, note: string): void;
+  /**
+   * WO-UAT-03 §7: the trigger lives in the output pane header, so the assist
+   * itself is opened by the tool rather than by an always-visible bar.
+   */
+  open?: boolean;
+  onClose?: () => void;
 }
 
 type Phase = 'closed' | 'preview' | 'running' | 'result';
@@ -215,7 +221,37 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
     setPreparing(false);
     setStarting(false);
     setError(null);
+    props.onClose?.();
   };
+
+  /**
+   * WO-UAT-03 §7: the output pane header owns the trigger. The props flip is the
+   * only thing that starts a preview, and a tool that closes the trigger closes
+   * any open phase with it, so the two can never disagree.
+   */
+  useEffect(() => {
+    if (props.open) {
+      if (phase === 'closed' && !preparing && !error && props.localOutput && !localOnly) void open();
+      return;
+    }
+    if (phase !== 'closed') close();
+    // `open` is stable per render pass; the phase guard is what keeps this from looping.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open, localOnly]);
+
+  // Escape closes the modal like every other dialog in the app. The app's own
+  // handler does not know about this phase machine, so it is handled here.
+  useEffect(() => {
+    if (phase === 'closed') return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
 
   const start = async () => {
     const approvedOutput = baseOutputRef.current;
@@ -377,33 +413,6 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
 
   return (
     <>
-      <div className="hybrid-bar" data-testid="hybrid-bar" data-engine-mode={mode}>
-        <div className="hybrid-bar-text">
-          <b>AI 補完</b>
-          <span data-testid="hybrid-mode-label">
-            {localOnly
-              ? 'Mode A · ローカル解析（完全オフライン）: 外部へは何も送信しません。'
-              : 'Mode B · AI ハイブリッド解析: ローカル解析の事実を保ったまま、根拠つきの補完提案だけを受け取ります。'}
-          </span>
-          <span>
-            {localOnly
-              ? 'AI 補完を使うには、上部の解析モードを「B ハイブリッド」に切り替えてください。'
-              : props.localOutput
-                ? '送信は毎回確認します。ローカル結果は変更されません。'
-                : 'ローカル解析が終わると使えます。'}
-          </span>
-        </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => void open()}
-          disabled={!props.localOutput || busy || localOnly}
-          data-testid="hybrid-open"
-          title={localOnly ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
-        >
-          {localOnly ? 'モードA（送信なし）' : '事前確認を開く'}
-        </button>
-      </div>
       {phase === 'closed' && error ? (
         <p className="hybrid-note err" role="status" data-testid="hybrid-bar-error">
           {error}

@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /**
  * WO-UAT-01 — the shell moved several controls into dropdowns:
@@ -77,6 +77,96 @@ export async function openDrawer(page: Page): Promise<void> {
   const toggle = page.getByTestId('workspace-toggle');
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
 }
+
+/* ------------------------------------------------------------------ */
+/* WO-UAT-03 — every file and sample now enters through the Workspace  */
+/* ------------------------------------------------------------------ */
+
+export type FilePayloadLike = string | { name: string; mimeType: string; buffer: Buffer };
+
+/**
+ * Loads files into the Workspace through its own picker, then opens one from the
+ * explorer — the path an operator takes now that the tool headers carry no file
+ * buttons (WO-UAT-03 §6).
+ */
+export async function openWorkspaceFiles(page: Page, files: FilePayloadLike[]): Promise<void> {
+  await openDrawer(page);
+  const input: Locator = page.getByTestId('workspace-open-files').locator('input[type="file"]');
+  await input.setInputFiles(files as Parameters<Locator['setInputFiles']>[0]);
+  await expect(page.getByTestId('workspace-project')).toBeVisible({ timeout: 15_000 });
+}
+
+/** Opens one file from the open project, expanding the folders above it first. */
+export async function openWorkspaceFile(page: Page, path: string): Promise<void> {
+  await openDrawer(page);
+  const file = page.locator(`[data-testid="workspace-file"][data-path="${path}"]`);
+  if (!(await file.isVisible().catch(() => false))) {
+    // The tree starts with the first two levels open; walk down the rest.
+    const parts = path.split('/').slice(0, -1);
+    for (let depth = 1; depth <= parts.length; depth += 1) {
+      const dirPath = parts.slice(0, depth).join('/');
+      const dir = page.locator(`[data-testid="workspace-dir"][data-path="${dirPath}"]`);
+      if (!(await dir.count())) continue;
+      if ((await dir.getAttribute('aria-expanded')) !== 'true') await dir.click();
+    }
+  }
+  await expect(file).toBeVisible({ timeout: 15_000 });
+  await file.click();
+  // Opening a file hands it to the pane and dismisses the overlay drawer.
+  await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'closed');
+}
+
+/** Uploads a group of files and opens the one with this name. */
+export async function openFileThroughWorkspace(page: Page, files: FilePayloadLike[], path?: string): Promise<void> {
+  await openWorkspaceFiles(page, files);
+  const first = files[0];
+  const target = path ?? (typeof first === 'string' ? first.split('/').pop()! : first.name);
+  await openWorkspaceFile(page, target);
+}
+
+export interface SampleSelection {
+  tool: 'shiori' | 'yayoi' | 'kozue' | 'haruhi' | 'kotoha' | 'takane';
+  type?: 'code' | 'spec' | 'docx' | 'markdown';
+  language?: string;
+  project?: string;
+}
+
+/** Opens the Sample Project Modal from the drawer and loads one project. */
+export async function loadSampleProject(page: Page, selection: SampleSelection): Promise<void> {
+  await openDrawer(page);
+  await page.getByTestId('drawer-samples').click();
+  const modal = page.getByTestId('sample-modal');
+  await expect(modal).toBeVisible();
+  await page.getByTestId(`sample-tool-${selection.tool}`).click();
+  if (selection.type) await page.getByTestId(`sample-type-${selection.type}`).click();
+  if (selection.language) await page.getByTestId('sample-language').selectOption(selection.language);
+  if (selection.project) await page.getByTestId(`sample-project-${selection.project}`).click();
+  await page.getByTestId('sample-load').click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByTestId('workspace-drawer')).toHaveAttribute('data-state', 'open');
+  await expect(page.getByTestId('workspace-project')).toBeVisible({ timeout: 20_000 });
+}
+
+/** The Kotoha DOCX sample project, opened in the document pane. */
+export async function loadKotohaSample(page: Page): Promise<void> {
+  await loadSampleProject(page, { tool: 'kotoha', type: 'docx', project: 'kotoha-docx' });
+  await openWorkspaceFile(page, 'kotoha-sample/documents/sample.docx');
+  // The generated document carries preserved blocks, so the confirmation appears
+  // whenever the parser finds something Markdown cannot express.
+  const dialog = page.getByTestId('kotoha-loss-dialog');
+  const appeared = await dialog.waitFor({ state: 'visible', timeout: 8_000 }).then(() => true).catch(() => false);
+  if (appeared) {
+    await page.getByTestId('kotoha-loss-continue').click();
+    await expect(dialog).toHaveCount(0);
+  }
+}
+
+/** The Takane payment-service specification project, opened in the spec pane. */
+export async function loadTakaneSample(page: Page): Promise<void> {
+  await loadSampleProject(page, { tool: 'takane', type: 'spec', project: 'takane-payment-service' });
+  await openWorkspaceFile(page, 'payment-service-spec/docs/specification.md');
+}
+
 
 /** Reveals the output pane on the mobile (one-pane) layout. */
 export async function showOutputPane(page: Page, width: number): Promise<void> {

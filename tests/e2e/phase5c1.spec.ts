@@ -166,7 +166,8 @@ test.describe('Phase 5C.1 — correction gate', () => {
       await expect(page.getByTestId('shiori-preview')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `overflow at ${width}px`).toBeLessThanOrEqual(1);
-      await expect(page.getByTestId('hybrid-bar')).toBeVisible();
+      // WO-UAT-03 §7: the AI supplement lives in the output-header actions.
+      await expect(page.getByTestId('hybrid-open')).toBeAttached();
     }
   });
 });

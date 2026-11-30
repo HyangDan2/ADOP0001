@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import { loadKotohaSample, openWorkspaceFile, openWorkspaceFiles } from './shellAccess';
 import {
   imageDocx,
   mergedTableDocx,
@@ -84,7 +85,8 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/kotoha');
-    await page.getByTestId('kotoha-file').setInputFiles(path.join(FIXTURES, 'photo.docx'));
+    await openWorkspaceFiles(page, [path.join(FIXTURES, 'photo.docx')]);
+    await openWorkspaceFile(page, 'photo.docx');
     await expect(page.getByTestId('source-editor')).toHaveValue(/!\[photo\.jpg\]\(media\/photo\.jpg\)/, { timeout: 20_000 });
 
     const [download] = await Promise.all([
@@ -110,12 +112,13 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/);
+    await loadKotohaSample(page);
+    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
     // Wait until the sample has been adopted (its bundle saved) before loading another file.
     await expect(page.getByTestId('kotoha-storage')).toContainText('保存', { timeout: 15_000 });
 
-    await page.getByTestId('kotoha-file').setInputFiles(path.join(FIXTURES, 'merged.docx'));
+    await openWorkspaceFiles(page, [path.join(FIXTURES, 'merged.docx')]);
+    await openWorkspaceFile(page, 'merged.docx');
     const dialog = page.getByTestId('kotoha-loss-dialog');
     await expect(dialog).toBeVisible({ timeout: 20_000 });
     await expect(dialog).toContainText('セル結合を含む表');
@@ -125,7 +128,8 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/);
 
-    await page.getByTestId('kotoha-file').setInputFiles(path.join(FIXTURES, 'merged.docx'));
+    await openWorkspaceFiles(page, [path.join(FIXTURES, 'merged.docx')]);
+    await openWorkspaceFile(page, 'merged.docx');
     await expect(dialog).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('kotoha-loss-continue').click();
     await expect(page.getByTestId('kotoha-warning-banner')).toContainText('原本のまま保持');
@@ -150,8 +154,8 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/);
+    await loadKotohaSample(page);
+    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
 
     await page.getByTestId('attr-font').fill('Noto Serif KR');
     await page.getByTestId('attr-size').fill('13');
@@ -176,8 +180,10 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     await page.reload();
     await page.getByTestId('kebab-button').click();
     await page.getByTestId('reset-drafts').click();
-    await expect(page.getByTestId('kotoha-sample')).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId('kotoha-bundle-file').setInputFiles(bundlePath);
+    await expect(page.getByTestId('kotoha-empty')).toBeVisible({ timeout: 15_000 });
+    // A .kotoha.json bundle opens from the workspace like any other file.
+    await openWorkspaceFiles(page, [bundlePath]);
+    await openWorkspaceFile(page, 'phase2-roundtrip.kotoha.json');
     await expect(page.getByTestId('attr-font')).toHaveValue('Noto Serif KR', { timeout: 15_000 });
     await expect(page.getByTestId('attr-size')).toHaveValue('13');
     await expect(page.getByTestId('attr-line')).toHaveValue('1.8');
@@ -201,10 +207,11 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/);
+    await loadKotohaSample(page);
+    await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
 
-    await page.getByTestId('kotoha-file').setInputFiles(path.join(FIXTURES, 'too-big.docx'));
+    await openWorkspaceFiles(page, [path.join(FIXTURES, 'too-big.docx')]);
+    await openWorkspaceFile(page, 'too-big.docx');
     await expect(page.getByText('ファイルが大きすぎます。上限は 25 MB です。').first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/);
     await expect(page.getByTestId('kotoha-storage')).not.toContainText('未保存');
@@ -215,7 +222,8 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/kotoha');
-    await page.getByTestId('kotoha-file').setInputFiles(path.join(FIXTURES, 'lists.docx'));
+    await openWorkspaceFiles(page, [path.join(FIXTURES, 'lists.docx')]);
+    await openWorkspaceFile(page, 'lists.docx');
     await expect(page.getByTestId('source-editor')).toHaveValue(/kotoha:list numId=2/, { timeout: 20_000 });
 
     const [download] = await Promise.all([

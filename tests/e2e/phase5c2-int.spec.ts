@@ -9,7 +9,7 @@
  * The endpoint is answered by Playwright; no test opens a network connection.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { dispatchEngineMode, setEngineMode } from './shellAccess';
+import { dispatchEngineMode, loadKotohaSample, setEngineMode } from './shellAccess';
 
 const ENDPOINT = 'https://api.example.invalid/v1/chat/completions';
 const ENVELOPE = { version: 1, summary: 'ok', proposals: [], notes: [] };
@@ -76,8 +76,11 @@ test.describe('Phase 5C.2 — runtime integration', () => {
   test('a Kotoha send scope leaves the unticked section out of the payload', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('kotoha-download')).toBeVisible({ timeout: 30_000 });
+    await loadKotohaSample(page);
+    // Reading a .docx decomposes it; the document (and its bundle) is what the
+    // send scope is built from, so the pane has to have adopted it.
+    await expect(page.getByTestId('source-editor')).toHaveValue(/Kotoha Round-Trip Sample/, { timeout: 30_000 });
+    await expect(page.getByTestId('kotoha-storage')).toContainText('保存', { timeout: 20_000 });
     await configure(page);
     await page.getByRole('tab', { name: 'MD プレビュー' }).click();
     await expect(page.getByTestId('kotoha-markdown')).toContainText('Kotoha Round-Trip Sample');

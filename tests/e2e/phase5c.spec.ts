@@ -7,6 +7,7 @@
  *        fields, saves the non-secret connection and forgets the API key on reload.
  */
 import { expect, test } from '@playwright/test';
+import { openDrawer } from './shellAccess';
 
 test.describe('Phase 5C Stage 1', () => {
   test('WO-02: a late file read does not overwrite what the user typed', async ({ page }) => {
@@ -15,20 +16,24 @@ test.describe('Phase 5C Stage 1', () => {
     await page.addInitScript(() => {
       const original = File.prototype.text;
       File.prototype.text = function slowText(this: File) {
-        return new Promise((resolve) => setTimeout(() => resolve(original.call(this)), 700));
+        return new Promise((resolve) => setTimeout(() => resolve(original.call(this)), 1_200));
       } as File['text'];
     });
     await page.goto('#/shiori');
 
     const input = page.getByTestId('pane-shiori-input').locator('textarea');
-    await page.getByTestId('pane-shiori-input').locator('input[type="file"]').setInputFiles({
+    // WO-UAT-03 §6: the file is opened from the Workspace, and the pane must keep
+    // WO-02's guarantee — typing while that read runs wins.
+    await openDrawer(page);
+    await page.getByTestId('workspace-open-files').locator('input[type="file"]').setInputFiles({
       name: 'picked.ts',
       mimeType: 'text/plain',
       buffer: Buffer.from('export const fromFile = 1;\n'),
     });
-    // The read needs 700 ms; type immediately.
+    await page.locator('[data-testid="workspace-file"][data-path="picked.ts"]').click();
+    // The read needs 1.2 s; type as soon as the editor is reachable.
     await input.fill('export const typedByHand = 2;');
-    await page.waitForTimeout(1200);
+    await page.waitForTimeout(2_000);
 
     await expect(input).toHaveValue('export const typedByHand = 2;');
     await expect(page.getByTestId('pane-shiori-input')).not.toContainText('picked.ts');

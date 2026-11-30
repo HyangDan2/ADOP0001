@@ -17,10 +17,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import {
+  loadKotohaSample,
   openArtifactWorkspace,
   openDrawer,
   openProjectIntelligence,
   openPromptModal,
+  openWorkspaceFile,
+  openWorkspaceFiles,
   toggleTheme,
 } from './shellAccess';
 
@@ -139,6 +142,7 @@ test.describe('WO-UAT-02 — workspace UX and document round trip', () => {
     await expect(page.getByTestId('workspace-rail')).toBeVisible();
     const drawerBox = await page.getByTestId('workspace-drawer').boundingBox();
     expect(drawerBox?.x, 'the drawer stays on the left edge').toBeLessThanOrEqual(2);
+    // WO-UAT-03 §2: still a side panel, now an overlay over the input pane.
     expect(drawerBox?.width ?? 0, 'the drawer stays a side panel').toBeLessThan(520);
 
     // §1: the duplicate entry points are gone — the kebab no longer opens the
@@ -233,43 +237,31 @@ test.describe('WO-UAT-02 — workspace UX and document round trip', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', before);
   });
 
-  test('QA-04: one language dropdown in the source header, and switching it keeps the text', async ({ page }) => {
+  test('QA-04: the source header carries only the prompt button, and the language comes from the file', async ({ page }) => {
     watch(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/shiori');
     const editor = page.getByTestId('source-editor');
     await editor.fill(SOURCE);
-    const select = page.getByTestId('source-language-shiori');
-    await expect(select).toBeVisible();
+
     const headOrder = await page.getByTestId('pane-shiori-input').locator('.pane-head > *').evaluateAll(
       (nodes) => nodes.map((node) => node.getAttribute('data-testid') ?? node.className),
     );
-    // §4 order: Source Input title | Language | Prompt | the tool's own actions.
+    // WO-UAT-03 §6: Source Input title | Prompt. Nothing else.
     expect(headOrder[0], 'the pane title stays first').toBe('pane-title');
-    expect(headOrder[1], 'the language dropdown follows the title').toBe('source-language-box-shiori');
-    expect(headOrder[2], 'the prompt button sits left of the existing actions').toBe('prompt-open-shiori');
+    expect(headOrder[1], 'the prompt button is the only action').toBe('prompt-open-shiori');
+    expect(headOrder.length, 'no language dropdown, no file button, no Clear').toBe(2);
 
-    const shown = await select.inputValue();
-    expect(shown, 'the dropdown shows the resolved language').not.toBe('');
-    const options = await select.locator('option').allInnerTexts();
-    expect(options.length, 'every supported language stays reachable').toBeGreaterThanOrEqual(8);
-    for (const label of ['Python', 'TypeScript', 'Go']) {
-      expect(options, label).toContain(label);
-    }
-
-    const nameSlot = page.getByTestId('pane-shiori-input').locator('.pane-foot span').first();
-    const nameBefore = (await nameSlot.innerText()).trim();
-    const before = await editor.inputValue();
-    await select.selectOption({ label: 'Python' });
-    await expect(select).toHaveValue('python');
-    await expect(editor).toHaveValue(before);
-    const nameAfter = (await nameSlot.innerText()).trim();
-    expect(nameAfter, 'choosing a language renames the source, it does not rewrite it').toBe(
-      `${nameBefore.replace(/\.[^.]+$/, '')}.py`,
-    );
-    expect(nameAfter).not.toBe(nameBefore);
+    // A Python file opened from the workspace is analysed as Python, and the pane
+    // keeps the file name the workspace gave it.
+    await openWorkspaceFiles(page, [{ name: 'ledger.py', mimeType: 'text/x-python', buffer: Buffer.from(SOURCE, 'utf8') }]);
+    await openWorkspaceFile(page, 'ledger.py');
+    await expect(editor).toHaveValue(SOURCE);
+    await expect(page.getByTestId('pane-shiori-input').locator('.pane-foot span').first()).toContainText('ledger.py');
+    await page.getByTestId('shiori-tab-markdown').click();
+    await expect(page.getByTestId('shiori-markdown')).toContainText('Language**: Python', { timeout: 20_000 });
     await expect(page.getByTestId('status-message')).toHaveAttribute('data-state', 'ok');
-    await page.screenshot({ path: path.join(OUT, 'qa04-language-python.png') });
+    await page.screenshot({ path: path.join(OUT, 'qa04-language-from-file.png') });
   });
 
   test('QA-05: the prompt modal opens from the source header and keeps its settings', async ({ page }) => {
@@ -322,7 +314,8 @@ test.describe('WO-UAT-02 — workspace UX and document round trip', () => {
     const editor = page.getByTestId('source-editor');
 
     // --- 6.1 DOCX → Markdown, from a file this app did not write -------------
-    await page.getByTestId('kotoha-file').setInputFiles(REAL_DOCX);
+    await openWorkspaceFiles(page, [REAL_DOCX]);
+    await openWorkspaceFile(page, path.basename(REAL_DOCX));
     await acceptLoss(page);
     await expect(editor).toHaveValue(/Quarterly Infrastructure Review/, { timeout: 30_000 });
     const decomposed = await editor.inputValue();
@@ -362,7 +355,8 @@ test.describe('WO-UAT-02 — workspace UX and document round trip', () => {
     await expect(page.getByTestId('export-modal')).toHaveCount(0);
 
     // --- 6.2 Markdown → DOCX, from a Markdown file typed outside the app ----
-    await page.getByTestId('kotoha-md-file').setInputFiles(REAL_MD);
+    await openWorkspaceFiles(page, [REAL_MD]);
+    await openWorkspaceFile(page, path.basename(REAL_MD));
     await expect(editor).toHaveValue(/Beta Handover Notes/, { timeout: 15_000 });
     expect(await editor.inputValue()).not.toContain('Quarterly Infrastructure Review');
     // Importing a body invalidates the previous artifact, so the download is gone until it is converted again.
@@ -391,7 +385,8 @@ test.describe('WO-UAT-02 — workspace UX and document round trip', () => {
     expect(await zip.file('[Content_Types].xml')?.async('string')).toContain('wordprocessingml.document.main+xml');
 
     // --- 6.3 re-import what the browser just wrote and compare -------------
-    await page.getByTestId('kotoha-file').setInputFiles(docxPath);
+    await openWorkspaceFiles(page, [docxPath]);
+    await openWorkspaceFile(page, path.basename(docxPath));
     await acceptLoss(page);
     await expect(editor).toHaveValue(/Beta Handover Notes/, { timeout: 30_000 });
     const reimported = await editor.inputValue();
@@ -420,9 +415,10 @@ test.describe('WO-UAT-02 — workspace UX and document round trip', () => {
       // load, so the pane starts in its loaded state rather than the empty one.
       if (await page.getByTestId('kotoha-reset').isVisible().catch(() => false)) {
         await page.getByTestId('kotoha-reset').click();
-        await expect(page.getByTestId('kotoha-sample')).toBeVisible();
+        await expect(page.getByTestId('kotoha-empty')).toBeVisible();
       }
-      await page.getByTestId('kotoha-sample').click();
+      // The sample document now arrives as a workspace project (WO-UAT-03 §5).
+      await loadKotohaSample(page);
       await expect(page.getByTestId('source-editor')).toHaveValue(/Kotoha Round-Trip Sample/, { timeout: 30_000 });
 
       await openDrawer(page);

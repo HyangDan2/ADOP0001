@@ -18,6 +18,7 @@
  * artifact cannot authorize the new one (adoption-token boundary).
  */
 import { expect, test, type Page } from '@playwright/test';
+import { loadKotohaSample, loadTakaneSample, openWorkspaceFile, openWorkspaceFiles } from '../shellAccess';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -306,7 +307,7 @@ test('ART-E2E-04: Haruhi captures the test suite and the test export is register
 
 test('ART-E2E-05: Takane captures a scaffold and the Python export is registered and written', async ({ page }) => {
   await page.goto('#/takane');
-  await page.getByTestId('takane-sample-payment-service.spec.md').click();
+  await loadTakaneSample(page);
   await page.getByTestId('takane-tab-code').click();
   await expect(page.getByTestId('takane-output')).toContainText('def ', { timeout: 30_000 });
   await expectSlotReady(page, 'code');
@@ -324,7 +325,7 @@ test('ART-E2E-05: Takane captures a scaffold and the Python export is registered
 
 test('ART-E2E-06: Kotoha captures Markdown and DOCX slots and both exports are registered and written', async ({ page }) => {
   await page.goto('#/kotoha');
-  await page.getByTestId('kotoha-sample').click();
+  await loadKotohaSample(page);
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 20_000 });
   const [rebuilt] = await Promise.all([
     page.waitForEvent('download'),
@@ -372,7 +373,7 @@ test('ART-E2E-07: an attribute edit keeps the bundle exportable (KOT-003), a Mar
   page,
 }) => {
   await page.goto('#/kotoha');
-  await page.getByTestId('kotoha-sample').click();
+  await loadKotohaSample(page);
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 20_000 });
   const [rebuilt] = await Promise.all([
     page.waitForEvent('download'),
@@ -448,7 +449,7 @@ test('ART-E2E-07: an attribute edit keeps the bundle exportable (KOT-003), a Mar
 
 test('ART-E2E-08: after a reload an imported bundle re-captures and exports normally', async ({ page }) => {
   await page.goto('#/kotoha');
-  await page.getByTestId('kotoha-sample').click();
+  await loadKotohaSample(page);
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 20_000 });
   const [rebuilt] = await Promise.all([
     page.waitForEvent('download'),
@@ -468,7 +469,9 @@ test('ART-E2E-08: after a reload an imported bundle re-captures and exports norm
   await closeExport(page);
 
   await page.reload();
-  await page.getByTestId('kotoha-bundle-file').setInputFiles(first.file);
+  // WO-UAT-03 §6: the bundle re-enters the pane through the workspace.
+  await openWorkspaceFiles(page, [first.file]);
+  await openWorkspaceFile(page, path.basename(first.file));
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
   await expectSlotReady(page, 'kotoha.markdown');
 
@@ -591,7 +594,7 @@ test('ART-E2E-12: a stalled draft store does not cancel the Kotoha capture — t
   page.on('download', (download) => downloads.push(download.suggestedFilename()));
 
   await page.goto('#/kotoha');
-  await page.getByTestId('kotoha-sample').click();
+  await loadKotohaSample(page);
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
 
   // Edit the inspector and export at once — no settle, the draft save is stalled.
@@ -647,7 +650,7 @@ test('ART-E2E-13: after a document switch the previous document artifact cannot 
   page,
 }) => {
   await page.goto('#/kotoha');
-  await page.getByTestId('kotoha-sample').click();
+  await loadKotohaSample(page);
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Kotoha Round-Trip Sample/, { timeout: 30_000 });
   await expectSlotReady(page, 'kotoha.markdown');
 
@@ -696,7 +699,8 @@ test('ART-E2E-13: after a document switch the previous document artifact cannot 
 
   const downloads: string[] = [];
   page.on('download', (download) => downloads.push(download.suggestedFilename()));
-  await page.getByTestId('kotoha-bundle-file').setInputFiles(switchFile);
+  await openWorkspaceFiles(page, [switchFile]);
+  await openWorkspaceFile(page, path.basename(switchFile));
   await expect(page.getByTestId('source-editor')).toHaveValue(/# Second Document/, { timeout: 30_000 });
 
   // An export click that races the new capture must never emit document A.

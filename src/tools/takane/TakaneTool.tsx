@@ -2,16 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyHint, LineEditor, Segmented, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
 import { SourcePaneActions } from '../../components/SourcePaneActions';
-import { SPEC_FILE_ACCEPT } from '../../lib/fileKinds';
-import { useOpenedFile } from '../../lib/fileBus';
-import { readSourceFile, takeFileInput } from '../../lib/fileInput';
+import { DiagnosticsAction } from '../../components/DiagnosticsAction';
+import { useEngineMode } from '../../lib/engineMode';
+import { useClearInput, useOpenedFile } from '../../lib/fileBus';
+import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
 import { downloadBlob } from '../../lib/util';
 import { useToolDraft } from '../../lib/drafts';
 import { useRequestGate } from '../../lib/requestGate';
 import { DraftStateBadge } from '../../components/DraftStateBadge';
-import { EngineDiagnostics } from '../../components/EngineDiagnostics';
-import { storageKey } from '../../lib/channel';
 import type { EngineDiagnostic } from '../../adapters/types';
 import {
   LANGUAGE_EXTENSION,
@@ -43,7 +42,6 @@ import {
   composeCaptureFingerprint,
   getArtifactSlotSnapshot,
 } from '../../lib/artifacts/capture';
-const SHIORI_KEY = storageKey('adop0001.shiori.latest');
 
 const LANGUAGES: { value: TakaneLanguage; label: string }[] = [
   { value: 'python', label: 'Python' },
@@ -64,23 +62,6 @@ function takaneHeaderName(language: TakaneLanguage, base: string): string | null
   if (language === 'cpp') return `${base}.hpp`;
   if (language === 'mcu') return `${base}_mcu.h`;
   return null;
-}
-
-interface ShioriRecord {
-  markdown: string;
-  fileName: string;
-  savedAt: string;
-}
-
-function readShioriRecord(): ShioriRecord | null {
-  try {
-    const raw = localStorage.getItem(SHIORI_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as ShioriRecord;
-    return typeof parsed.markdown === 'string' && parsed.markdown.trim() ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 export function TakaneTool() {
@@ -107,7 +88,8 @@ export function TakaneTool() {
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostic[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [hasShiori, setHasShiori] = useState(() => Boolean(readShioriRecord()));
+  const [hybridOpen, setHybridOpen] = useState(false);
+  const mode = useEngineMode();
   const [exportOpen, setExportOpen] = useState(false);
   const timer = useRef<number | null>(null);
   const gate = useRequestGate();
@@ -206,18 +188,8 @@ export function TakaneTool() {
     showToast(`${opened.path} を開きました`);
   });
 
-  const loadShiori = () => {
-    const record = readShioriRecord();
-    if (!record) {
-      setHasShiori(false);
-      showToast('枝織の出力がまだありません。枝織で仕様書を生成してください。');
-      return;
-    }
-    setSource(record.markdown);
-    setFileName(record.fileName.replace(/\.[^.]+$/, '') + '.spec.md');
-    setHasShiori(true);
-    showToast('枝織の最新仕様書を読み込みました');
-  };
+  // WO-UAT-03 §6: Clear left the header; the app menu still reaches it.
+  useClearInput('takane', () => setSource(''));
 
   const baseName = fileName.replace(/(\.spec)?\.md$/i, '').replace(/\.[^.]+$/, '') || 'module';
 
@@ -340,64 +312,19 @@ export function TakaneTool() {
         <ToolPane
           title="仕様書"
           testId="pane-takane-spec"
-          actions={
-            <>
-              <SourcePaneActions toolId="takane" />
-              <label className="btn btn-sm" data-testid="takane-open">
-                ファイルを開く
-                <input
-                  type="file"
-                  accept={SPEC_FILE_ACCEPT}
-                  style={{ display: 'none' }}
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadFile(file);
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={loadShiori}
-                data-testid="takane-load-shiori"
-                title="枝織が最後に生成した仕様書をこの欄に読み込みます"
-              >
-                枝織の出力を読み込む
-              </button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSource('')}>
-                クリア
-              </button>
-            </>
-          }
+          actions={<SourcePaneActions toolId="takane" />}
           foot={
             <>
               <span>{fileName}</span>
               <span>{source.split('\n').length} 行</span>
-              <span>{hasShiori ? '枝織の出力あり' : '枝織の出力なし'}</span>
             </>
           }
         >
-          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
-            {TAKANE_SAMPLES.map((sample) => (
-              <button
-                key={sample.fileName}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSource(sample.markdown);
-                  setFileName(sample.fileName);
-                }}
-                data-testid={`takane-sample-${sample.fileName}`}
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
           <div style={{ position: 'relative', flex: 1, display: 'flex', minHeight: 0 }} {...drop.handlers}>
             <LineEditor
               value={source}
               onChange={setSource}
-              placeholder="ここに Markdown 仕様書を貼り付けてください。見出し・表・箇条書き・コードブロックを読み取ります。"
+              placeholder="ここに Markdown 仕様書を貼り付けるか、ワークスペースから仕様書を開いてください。見出し・表・箇条書き・コードブロックを読み取ります。"
               ariaLabel="Markdown 仕様書"
             />
             <div className={`dropzone ${drop.active ? 'active' : ''}`}>仕様書ファイルをドロップ</div>
@@ -408,7 +335,24 @@ export function TakaneTool() {
           title="生成コード"
           testId="pane-takane-code"
           actions={
-            <Segmented ariaLabel="生成する言語" value={language} options={LANGUAGES} onChange={setLanguage} />
+            <>
+              <Segmented ariaLabel="生成する言語" value={language} options={LANGUAGES} onChange={setLanguage} />
+              <DiagnosticsAction diagnostics={diagnostics} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setHybridOpen(true)}
+                disabled={!output || mode === 'local'}
+                data-testid="hybrid-open"
+                data-engine-mode={mode}
+                title={mode === 'local' ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
+              >
+                AI 補完
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="takane-export">
+                エクスポート
+              </button>
+            </>
           }
           foot={
             <>
@@ -443,11 +387,6 @@ export function TakaneTool() {
                 コード
               </button>
             </div>
-            <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="takane-export">
-                エクスポート
-              </button>
-            </span>
           </div>
 
           <div className="scroll" data-testid="takane-output">
@@ -558,6 +497,8 @@ export function TakaneTool() {
         options={{ language }}
         localOutput={output}
         targetLanguage={language}
+        open={hybridOpen}
+        onClose={() => setHybridOpen(false)}
         onApplied={(next, note) => {
           setOutput(next);
           const revision = inputRevision.current;
@@ -584,7 +525,6 @@ export function TakaneTool() {
         <span className={error ? 'err' : 'ok'} data-testid="status-message" data-state={error ? 'error' : busy ? 'busy' : 'ok'}>
           {error ? `エラー: ${error}` : busy ? '処理中' : 'エラーなし'}
         </span>
-        <EngineDiagnostics diagnostics={diagnostics} />
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
       {exportOpen && output ? (

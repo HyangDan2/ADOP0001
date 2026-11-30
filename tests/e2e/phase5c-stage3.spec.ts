@@ -152,15 +152,15 @@ test.describe('Phase 5C Stage 3 — release gate', () => {
     await page.goto('./#/shiori');
     await expect(page.getByTestId('shiori-preview')).toBeVisible();
 
-    // Mode A is the default: the bar states it and cannot send.
+    // Mode A is the default: the output-header action states it and cannot send.
+    // WO-UAT-03 §7: the AI supplement is a header button now, not a bar.
     await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'local');
-    await expect(page.getByTestId('hybrid-bar')).toHaveAttribute('data-engine-mode', 'local');
-    await expect(page.getByTestId('hybrid-mode-label')).toContainText('Mode A');
+    await expect(page.getByTestId('hybrid-open')).toHaveAttribute('data-engine-mode', 'local');
     await expect(page.getByTestId('hybrid-open')).toBeDisabled();
+    await expect(page.getByTestId('hybrid-open')).toHaveAttribute('title', /モードA/);
 
     await switchToHybrid(page);
-    await expect(page.getByTestId('hybrid-bar')).toHaveAttribute('data-engine-mode', 'hybrid');
-    await expect(page.getByTestId('hybrid-mode-label')).toContainText('Mode B');
+    await expect(page.getByTestId('hybrid-open')).toHaveAttribute('data-engine-mode', 'hybrid');
     await expect(page.getByTestId('hybrid-open')).toBeEnabled();
 
     await configureConnection(page, { screenshot: 'adop0001-5c-settings.png' });
@@ -237,7 +237,9 @@ test.describe('Phase 5C Stage 3 — release gate', () => {
         // The closed status chip keeps the engine mode readable at any width;
         // the A/B switch itself lives inside the dropdown menu.
         await expect(page.getByTestId('engine-mode-current')).toBeVisible();
-        await expect(page.getByTestId('hybrid-bar')).toBeVisible();
+        // The output-header action is attached at every width, even while the
+        // mobile layout shows the input pane (the output pane is still mounted).
+        await expect(page.getByTestId('hybrid-open')).toBeAttached();
         await page.getByTestId('status-dropdown').click();
         await expect(page.getByTestId('engine-mode-a')).toBeVisible();
         await expect(page.getByTestId('engine-mode-b')).toBeVisible();

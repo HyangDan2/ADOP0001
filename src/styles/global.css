@@ -86,7 +86,10 @@ button { font-family: inherit; color: inherit; }
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 40;
+  /* WO-UAT-03 §2: above the drawer backdrop (44) and the drawer (45), so the
+     header, its kebab menu and the status menu stay usable while the drawer is
+     open. Modals (80+) still cover the header. */
+  z-index: 46;
   height: var(--topbar-h);
   display: flex;
   align-items: center;
@@ -313,16 +316,8 @@ button { font-family: inherit; color: inherit; }
   flex-wrap: wrap;
 }
 .pane-title { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); margin-right: auto; }
-/* WO-UAT-02 §4: one dropdown carries the source language in the pane header. */
-.pane-lang {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-}
-.pane-lang-label { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
-.pane-lang select { max-width: 152px; }
+/* WO-UAT-02 §4: the language dropdown left the pane header in WO-UAT-03 §6; the
+   file's language is now a workspace property (see .ws-props). */
 .pane-sublabel { align-self: center; font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); padding-right: 2px; }
 .pane-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 
@@ -1346,19 +1341,36 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 }
 
 /* ---------- left workspace drawer ---------- */
+/* WO-UAT-03 §2: the drawer is an overlay at every width. It is taken out of the
+   app-body flow, so opening it never resizes the input/output split, moves the
+   output panel, or reflows the editor. The panel stays mounted while closed, so
+   the project, its tree, the filter and the selection survive a close/open. */
 .workspace-drawer {
-  flex: 0 0 auto;
+  position: fixed;
+  top: var(--topbar-h);
+  bottom: 0;
+  left: 0;
+  z-index: 45;
   display: flex;
   min-height: 0;
   overflow: hidden;
+  transform: translateX(-105%);
+  visibility: hidden;
+  transition: transform 140ms ease, visibility 0s linear 140ms;
+}
+.workspace-drawer.open {
+  transform: none;
+  visibility: visible;
+  transition: transform 140ms ease, visibility 0s;
 }
 .workspace-drawer .drawer-inner {
   display: flex;
   flex-direction: column;
-  width: 282px;
+  width: min(300px, 86vw);
   min-height: 0;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-strong);
   background: var(--panel);
+  box-shadow: 18px 0 40px rgba(0, 0, 0, 0.28);
 }
 .workspace-drawer .ws-rail {
   flex: 1 1 auto;
@@ -1394,39 +1406,52 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
   color: var(--accent-2);
   flex: 0 0 34px;
 }
-.drawer-backdrop { display: none; }
-
-/* Desktop push: closed collapses to zero width; the panel stays mounted so
-   folder, tree, filter and selection state survive the close/open cycle. */
-@media (min-width: 1024px) {
-  .workspace-drawer.closed { width: 0; visibility: hidden; }
+.drawer-backdrop {
+  position: fixed;
+  top: var(--topbar-h);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 44;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
 }
 
-/* Mobile overlay: the drawer slides in over the workspace. */
-@media (max-width: 1023px) {
-  .workspace-drawer {
-    position: fixed;
-    top: var(--topbar-h);
-    bottom: 0;
-    left: 0;
-    z-index: 45;
-  }
-  .workspace-drawer .drawer-inner {
-    width: min(300px, 86vw);
-    border-right: 1px solid var(--border-strong);
-  }
-  .workspace-drawer.closed { transform: translateX(-105%); visibility: hidden; }
-  .drawer-backdrop {
-    display: block;
-    position: fixed;
-    top: var(--topbar-h);
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 44;
-    background: color-mix(in srgb, var(--bg) 55%, transparent);
-  }
+/* A drawer entry that is the single sample entry point of the whole app. */
+.drawer-entry-sample {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-2));
 }
+
+/* File properties — the manual language override of WO-UAT-03 §3. */
+.ws-props {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 4px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  font-size: 11px;
+}
+.ws-props-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ws-props-label {
+  flex: 0 0 auto;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ws-props-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.ws-props-lang { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.ws-props-lang select {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 2px 4px;
+}
+.ws-file-row.active { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 6px; }
 
 /* ---------- status dropdown ---------- */
 .status-wrap { position: relative; flex: 0 0 auto; }
@@ -1608,3 +1633,102 @@ table.grid td code { font-family: var(--mono); font-size: 11.5px; color: var(--a
 .about-list > div { display: flex; gap: 12px; font-size: 12.5px; }
 .about-list dt { flex: 0 0 88px; color: var(--muted); }
 .about-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* ================================================================== */
+/* WO-UAT-03 — workspace-centric chrome                               */
+/* ================================================================== */
+
+/* ---------- sample project modal ---------- */
+.sample-modal {
+  width: min(760px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sample-lead { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+.sample-step { display: grid; gap: 6px; }
+.sample-step h3 {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+}
+.sample-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sample-chips .btn[data-active='true'] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-ink);
+}
+.sample-language { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sample-language select {
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  padding: 5px 8px;
+  min-width: 140px;
+}
+.sample-language span { font-size: 11.5px; }
+.sample-projects { display: grid; gap: 6px; max-height: 34vh; overflow: auto; padding-right: 2px; }
+.sample-project {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.sample-project:hover { border-color: var(--border-strong); background: var(--panel-3); }
+.sample-project.active {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-2));
+}
+.sample-project-head { display: flex; align-items: center; gap: 8px; }
+.sample-project-head code { font-size: 11.5px; color: var(--accent-2); }
+.sample-project-head .badge { margin-left: auto; }
+.sample-project-desc { font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+.sample-project-entry { font-size: 10.5px; }
+.sample-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.sample-actions .muted { margin-right: auto; font-size: 11.5px; }
+
+/* ---------- diagnostics modal + result actions ---------- */
+.diagnostics-modal { width: min(620px, 100%); }
+.diagnostics-modal .engine-diagnostics {
+  margin: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.btn[data-testid='diagnostics-open'][data-state='error'] { border-color: var(--danger); color: var(--danger); }
+.btn[data-testid='diagnostics-open'][data-state='warn'] { border-color: var(--warn); color: var(--warn); }
+
+/* ---------- wider toast for the sample notice ---------- */
+/* Informational: it must never sit between the pointer and the drawer. */
+.toast-wide { pointer-events: none; }
+.toast-wide .btn { pointer-events: auto; }
+.toast-wide {
+  border-radius: 12px;
+  max-width: min(560px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  line-height: 1.5;
+}

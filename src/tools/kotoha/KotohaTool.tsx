@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyHint, LineEditor, ToolPane, WorkspacePanes } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
 import { SourcePaneActions } from '../../components/SourcePaneActions';
-import { EngineDiagnostics } from '../../components/EngineDiagnostics';
-import { DOCX_FILE_ACCEPT } from '../../lib/fileKinds';
-import { takeFileInput } from '../../lib/fileInput';
+import { DiagnosticsAction } from '../../components/DiagnosticsAction';
+import { useEngineMode } from '../../lib/engineMode';
 import { useOpenedFile } from '../../lib/fileBus';
 import { copyText, downloadBlob, sha256Hex } from '../../lib/util';
 import { storageKey } from '../../lib/channel';
@@ -292,6 +291,8 @@ export function KotohaTool() {
   const [presetName, setPresetName] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const [exportOpen, setExportOpen] = useState(false);
+  const [hybridOpen, setHybridOpen] = useState(false);
+  const mode = useEngineMode();
   const [pending, setPending] = useState<PendingApproval | null>(null);
   const [restored, setRestored] = useState<string | null>(null);
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostic[]>([]);
@@ -468,35 +469,6 @@ export function KotohaTool() {
       return;
     }
     await adopt(outputValue, request, context);
-  };
-
-  const runSample = async () => {
-    const request = gate.start();
-    userTouched.current = true;
-    setPending(null);
-    setBusy(true);
-    setError(null);
-    setDiagnostics([]);
-    try {
-      const result = await runEngine('kotoha', {
-        sourceName: 'kotoha-sample.docx',
-        source: '',
-        options: { action: 'sample' },
-        mode: 'local-static',
-        signal: request.signal,
-      });
-      if (!request.isCurrent()) return;
-      await adopt(result.output, request, result.context);
-      if (!request.isCurrent()) return;
-      setDiagnostics(result.diagnostics);
-      setElapsed(result.elapsedMs);
-      showToast('サンプル .docx を生成して分解しました');
-    } catch (cause) {
-      if (!request.isCurrent()) return;
-      setError(explainError(cause, 'サンプルを生成できませんでした。'));
-    } finally {
-      if (request.isCurrent()) setBusy(false);
-    }
   };
 
   const loadDocx = async (file: File) => {
@@ -893,53 +865,7 @@ export function KotohaTool() {
         <ToolPane
           title="文書"
           testId="pane-kotoha-document"
-          actions={
-            <>
-              <SourcePaneActions toolId="kotoha" />
-              <label className="btn btn-sm">
-                ファイルを開く
-                <input
-                  type="file"
-                  accept={DOCX_FILE_ACCEPT}
-                  style={{ display: 'none' }}
-                  data-testid="kotoha-file"
-                  onChange={(event) => {
-                    // The picker is cleared before reading so choosing the same
-                    // file again (e.g. after cancelling the loss confirmation)
-                    // still fires a change event.
-                    const file = takeFileInput(event);
-                    if (file) void loadDocx(file);
-                  }}
-                />
-              </label>
-              <label className="btn btn-sm" title="現在のスタイルバンドルに本文だけ差し替えます">
-                Markdown を取り込み
-                <input
-                  type="file"
-                  accept=".md,.markdown,.txt"
-                  style={{ display: 'none' }}
-                  data-testid="kotoha-md-file"
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadMarkdown(file);
-                  }}
-                />
-              </label>
-              <label className="btn btn-sm">
-                .kotoha.json を開く
-                <input
-                  type="file"
-                  accept=".json"
-                  style={{ display: 'none' }}
-                  data-testid="kotoha-bundle-file"
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadBundleFile(file);
-                  }}
-                />
-              </label>
-            </>
-          }
+          actions={<SourcePaneActions toolId="kotoha" />}
           foot={
             <>
               <span>{document?.bundle.fileName ?? '文書が読み込まれていません'}</span>
@@ -949,34 +875,20 @@ export function KotohaTool() {
           }
         >
           {!document ? (
-            <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <EmptyHint title="サンプルか、お手元の .docx から始めましょう">
+            <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="kotoha-empty">
+              <EmptyHint title="ワークスペースから文書を開いてください">
                 琴葉は文書を Markdown に分解しながら、テンプレートをスタイルバンドルとして保持します。
-                Markdown だけを取り込んで本文を差し替えることもできますが、スタイル基準となる .docx または .kotoha.json を先に読み込む必要があります。
+                左のワークスペースで「例」→「サンプルプロジェクト」を選ぶと、往復用の .docx と .md が入ったプロジェクトが読み込まれます。
+                お手元の .docx は同じワークスペースの「ファイルを開く」から読み込めます。
               </EmptyHint>
               {restored ? (
                 <p style={{ color: 'var(--muted)', fontSize: 12, textAlign: 'center' }}>
                   前回の下書き（{restored}）を復元しました。
                 </p>
               ) : null}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                <button type="button" className="btn btn-primary" onClick={() => void runSample()} disabled={busy} data-testid="kotoha-sample">
-                  {busy ? <span className="spinner" /> : null} サンプル .docx を生成
-                </button>
-                <label className="btn">
-                  ファイルを開く
-                  <input
-                    type="file"
-                    accept={DOCX_FILE_ACCEPT}
-                    style={{ display: 'none' }}
-                    data-testid="kotoha-file-empty"
-                    onChange={(event) => {
-                      const file = takeFileInput(event);
-                      if (file) void loadDocx(file);
-                    }}
-                  />
-                </label>
-              </div>
+              <p style={{ color: 'var(--muted)', fontSize: 12, textAlign: 'center' }}>
+                スタイル基準となる .docx か .kotoha.json を先に読み込むと、Markdown の本文だけを差し替えられます。
+              </p>
               {error ? <p style={{ color: 'var(--danger)', fontSize: 12.5, textAlign: 'center' }}>{error}</p> : null}
             </div>
           ) : (
@@ -1032,6 +944,18 @@ export function KotohaTool() {
                   MD プレビュー
                 </button>
               </div>
+              <DiagnosticsAction diagnostics={diagnostics} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setHybridOpen(true)}
+                disabled={!output || mode === 'local'}
+                data-testid="hybrid-open"
+                data-engine-mode={mode}
+                title={mode === 'local' ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
+              >
+                AI 補完
+              </button>
               <button type="button" className="btn btn-sm btn-primary" disabled={!document} onClick={() => setExportOpen(true)} data-testid="kotoha-export">
                 エクスポート
               </button>
@@ -1281,6 +1205,8 @@ export function KotohaTool() {
         sourceName={output ? output.fileName.replace(/\.docx$/i, '.md') : 'document.md'}
         options={{ action: 'decompose' }}
         localOutput={output}
+        open={hybridOpen}
+        onClose={() => setHybridOpen(false)}
         onApplied={(next, note) => {
           setMarkdown(next.markdown);
           setOutput(next);
@@ -1316,7 +1242,6 @@ export function KotohaTool() {
         <span className={error ? 'err' : 'ok'} data-testid="status-message" data-state={error ? 'error' : busy ? 'busy' : 'ok'}>
           {error ? `エラー: ${error}` : busy ? '処理中' : 'エラーなし'}
         </span>
-        <EngineDiagnostics diagnostics={diagnostics} />
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
 

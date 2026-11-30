@@ -4,7 +4,7 @@
  * Late work may not change the plan, status, error, busy state or apply target.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, createElement } from 'react';
+import { act, createElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { runEngine } from '../src/engine/core/runner';
 import type { EngineRunResult, ToolOutput } from '../src/engine/core/contracts';
@@ -166,16 +166,31 @@ let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 let onApplied: ReturnType<typeof vi.fn>;
 
+/**
+ * WO-UAT-03 §7: the assist is opened from the output pane header, so the harness
+ * owns the trigger state and flips the `open` prop exactly as the tool does.
+ */
+let setOpen: ((open: boolean) => void) | null = null;
+
+/** Stable component type, so a re-render updates props instead of remounting. */
+function Harness(props: { source: string; localOutput: ToolOutput<'shiori'> | null }) {
+  const [open, set] = useState(false);
+  setOpen = set;
+  return createElement(HybridAssist<'shiori'>, {
+    toolId: 'shiori',
+    source: props.source,
+    sourceName: 'payment.ts',
+    options: { sections: ['overview'], includePrivate: true },
+    localOutput: props.localOutput,
+    onApplied,
+    open,
+    onClose: () => set(false),
+  });
+}
+
 function render(source = 'export function pay() {}', localOutput: ToolOutput<'shiori'> | null = OUTPUT_A) {
   act(() => {
-    root!.render(createElement(HybridAssist<'shiori'>, {
-      toolId: 'shiori',
-      source,
-      sourceName: 'payment.ts',
-      options: { sections: ['overview'], includePrivate: true },
-      localOutput,
-      onApplied,
-    }));
+    root!.render(createElement(Harness, { source, localOutput }));
   });
 }
 
@@ -190,7 +205,11 @@ function click(testId: string) {
 }
 
 async function openPreview() {
-  click('hybrid-open');
+  // A close/open cycle is what the header button produces; toggling keeps the
+  // "only a prop flip starts a preview" contract observable here too.
+  act(() => setOpen?.(false));
+  await act(async () => { await Promise.resolve(); });
+  act(() => setOpen?.(true));
   await act(async () => { await Promise.resolve(); });
 }
 
@@ -240,12 +259,11 @@ describe('BUG-302 asynchronous preview and request lifecycle', () => {
     const b = deferred<HybridRequestPlan>();
     mocks.plan.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
     render('source-a');
-    expect(element('hybrid-bar').getAttribute('data-engine-mode')).toBe('hybrid');
-    click('hybrid-open');
+    await openPreview();
     expect(element('hybrid-preparing')).toBeTruthy();
 
     render('source-b');
-    click('hybrid-open');
+    await openPreview();
     await act(async () => b.resolve(plan('b')));
     expect(container!.textContent).toContain('b.ts');
     expect(container!.textContent).not.toContain('a.ts');

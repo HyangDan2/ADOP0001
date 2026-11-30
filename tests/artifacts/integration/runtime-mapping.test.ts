@@ -415,7 +415,9 @@ describe('CP02-01 runtime mapping — six tools', () => {
     const source = toolSource('tools/takane/TakaneTool.tsx');
     expect(source).toContain('.hpp');
     expect(source).toContain('_mcu.c');
-    expect(source).toContain('adop0001.shiori.latest');
+    // WO-UAT-03 §6: the 枝織 hand-off moved from the source header to the drawer,
+    // so the storage key lives in one shared module now.
+    expect(toolSource('lib/shioriHandoff.ts')).toContain('adop0001.shiori.latest');
   });
 
   it('Kotoha produces two independently mappable slots: markdown and rebuilt DOCX', async () => {

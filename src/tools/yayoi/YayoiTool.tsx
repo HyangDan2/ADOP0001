@@ -2,15 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyHint, LineEditor, Segmented, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
 import { SourcePaneActions } from '../../components/SourcePaneActions';
-import { CODE_FILE_ACCEPT } from '../../lib/fileKinds';
-import { useOpenedFile } from '../../lib/fileBus';
-import { readSourceFile, takeFileInput } from '../../lib/fileInput';
+import { DiagnosticsAction } from '../../components/DiagnosticsAction';
+import { useClearInput, useWorkspaceOpenInput } from '../../lib/fileBus';
+import { useEngineMode } from '../../lib/engineMode';
+import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
 import { downloadBlob } from '../../lib/util';
 import { useToolDraft } from '../../lib/drafts';
 import { errorMessage, useRequestGate } from '../../lib/requestGate';
 import { DraftStateBadge } from '../../components/DraftStateBadge';
-import { EngineDiagnostics } from '../../components/EngineDiagnostics';
 import type { EngineDiagnostic } from '../../adapters/types';
 import { SAMPLE_BY_EXT } from '../samples';
 import { type PseudoDepth, type PseudoLine, type PseudoStyle, type YayoiOutput } from './adapter';
@@ -48,6 +48,8 @@ export function YayoiTool() {
   const setDepth = (value: PseudoDepth) => setField('depth', value);
   const [output, setOutput] = useState<YayoiOutput | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [hybridOpen, setHybridOpen] = useState(false);
+  const mode = useEngineMode();
   const [activeSource, setActiveSource] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,13 +153,16 @@ export function YayoiTool() {
 
   const drop = useDropFile((file) => void loadFile(file));
 
-  useOpenedFile('yayoi', (opened) => {
-    // A workspace pick is a newer input than any read still in flight.
-    input.commit();
+  // WO-UAT-03 §6: the workspace opens files now, and the pane's arbiter still
+  // makes typing win over a read that has not landed yet (WO-02).
+  useWorkspaceOpenInput('yayoi', input, (opened) => {
     setSource(opened.text);
     setFileName(opened.name);
     showToast(`${opened.path} を開きました`);
   });
+
+  // WO-UAT-03 §6: Clear left the header; the app menu still reaches it.
+  useClearInput('yayoi', () => setSource(''));
 
   const baseName = fileName.replace(/\.[^.]+$/, '') || 'pseudocode';
 
@@ -193,31 +198,7 @@ export function YayoiTool() {
         <ToolPane
           title="元のソース"
           testId="pane-yayoi-input"
-          actions={
-            <>
-              <SourcePaneActions
-                toolId="yayoi"
-                fileName={fileName}
-                source={source}
-                onFileName={setFileName}
-              />
-              <label className="btn btn-sm" data-testid="yayoi-open">
-                ファイルを開く
-                <input
-                  type="file"
-                  accept={CODE_FILE_ACCEPT}
-                  style={{ display: 'none' }}
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadFile(file);
-                  }}
-                />
-              </label>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSource('')}>
-                クリア
-              </button>
-            </>
-          }
+          actions={<SourcePaneActions toolId="yayoi" />}
           foot={
             <>
               <span>{fileName}</span>
@@ -226,24 +207,6 @@ export function YayoiTool() {
             </>
           }
         >
-          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
-            {/* WO-UAT-02 §4: the language lives in the pane header now, so this row
-                is labelled for what it actually does — it loads an example. */}
-            <span className="pane-sublabel">サンプル</span>
-            {SAMPLE_BY_EXT.map((sample) => (
-              <button
-                key={sample.fileName}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSource(sample.code);
-                  setFileName(sample.fileName);
-                }}
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
           <div style={{ position: 'relative', flex: 1, display: 'flex', minHeight: 0 }} {...drop.handlers}>
             <LineEditor
               value={source}
@@ -271,6 +234,21 @@ export function YayoiTool() {
                 ]}
                 onChange={setDepth}
               />
+              <DiagnosticsAction diagnostics={diagnostics} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setHybridOpen(true)}
+                disabled={!output || mode === 'local'}
+                data-testid="hybrid-open"
+                data-engine-mode={mode}
+                title={mode === 'local' ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
+              >
+                AI 補完
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="yayoi-export">
+                エクスポート
+              </button>
             </>
           }
           foot={
@@ -282,10 +260,7 @@ export function YayoiTool() {
           }
         >
           <div style={{ display: 'flex', gap: 6, padding: '8px 12px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="yayoi-export">
-              エクスポート
-            </button>
-            <span style={{ marginLeft: 'auto', color: 'var(--muted)', fontSize: 11.5 }}>
+            <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>
               {activeSource ? `ソース行 ${activeSource}` : '対応する行にカーソルを合わせると強調されます'}
             </span>
           </div>
@@ -324,6 +299,8 @@ export function YayoiTool() {
         sourceName={fileName}
         options={{ style, depth }}
         localOutput={output}
+        open={hybridOpen}
+        onClose={() => setHybridOpen(false)}
         onApplied={(next, note) => {
           setOutput(next);
           const revision = inputRevision.current;
@@ -353,7 +330,6 @@ export function YayoiTool() {
         >
           {error ? `エラー: ${error}` : busy ? '処理中' : 'エラーなし'}
         </span>
-        <EngineDiagnostics diagnostics={diagnostics} />
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
       {exportOpen && output ? (
