@@ -133,6 +133,7 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
     setPreparing(false);
     setStarting(false);
     setSectionSelection(null);
+    projectContextRef.current = null;
     appliedRef.current = new Set();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.source, props.sourceName, props.toolId, optionsKey]);

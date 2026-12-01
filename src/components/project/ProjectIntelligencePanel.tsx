@@ -283,6 +283,8 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
 
   const previewPlan = async () => {
     if (!index) return;
+    const ref = workspaceProjectRef();
+    if (!ref) return;
     setBusy(true);
     setError(null);
     try {
@@ -305,7 +307,7 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
         files: result.selection.files.length,
       });
       setTrace(prepareProjectExecution({
-        project: workspaceProjectRef()!,
+        project: ref,
         index,
         toolId,
         ...(selectedPath ? { focusPath: selectedPath } : {}),
@@ -374,7 +376,10 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
     setBusy(true);
     setError(null);
     try {
-      const result = await semanticSearch(index, query, { approved });
+      const result = await semanticSearch(index, query, {
+        approved,
+        indexId: workspace.projectId ?? 'workspace',
+      });
       setSemantic(result);
       if (result.state === 'unconfigured') {
         setNotice('Embedding が未設定のため、ローカル検索（シンボル・依存）で代替しました。');

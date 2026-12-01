@@ -211,6 +211,24 @@ export function WorkspacePanel(props: {
     const dir = slash >= 0 ? selected.path.slice(0, slash + 1) : '';
     const nextPath = `${dir}${swapExtension(selected.path.slice(dir.length), OVERRIDE_EXTENSION[language])}`;
     const renamed = renameWorkspaceFile(selected.path, nextPath);
+    if (renamed) {
+      // The new path needs a new analysis; re-index the open project (the old
+      // index was dropped by the rename).
+      const projectId = workspaceSnapshot().projectId;
+      const revision = workspaceSnapshot().revision;
+      const entries = workspaceSnapshot().entries;
+      if (projectId) {
+        void (async () => {
+          try {
+            const indexed = await indexWorkspaceProject(entries, null);
+            if (!setWorkspaceIndex(indexed.index, { projectId, expectRevision: revision })) return;
+            void saveProjectIndex(projectId, indexed.index).catch(() => false);
+          } catch {
+            /* the file is still openable; the panel reports the missing index */
+          }
+        })();
+      }
+    }
     if (!renamed) {
       setError('同じ名前のファイルが既にあるため、言語を変更できませんでした。');
       return;
