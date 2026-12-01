@@ -312,6 +312,8 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
       // WO-UAT-04: the project and its index must still be the ones the preview
       // was built from; a switch or a re-index invalidates the approval.
       const scheduledProject = projectContextRef.current;
+      let fingerprintSource = props.source;
+      let fingerprintName = props.sourceName;
       if (scheduledProject) {
         const currentProject = await projectContextFor({
           toolId: props.toolId,
@@ -331,6 +333,10 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
           setPlan(null);
           return;
         }
+        // The approval covered the project bundle, so the identity is recomputed
+        // from the same bundle — not from the one file in the editor.
+        fingerprintSource = currentProject.bundle;
+        fingerprintName = `project:${currentProject.workspaceId}`;
       }
       const revalidateLiveState = () =>
         settingsFingerprint(connectionSettingsStore.read()) === plan.settingsFingerprint &&
@@ -338,8 +344,8 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
         sessionApiKey.revision() === credentialRevision;
       const fingerprint = await inputsFingerprintFor({
         toolId: props.toolId,
-        source: props.source,
-        sourceName: props.sourceName,
+        source: fingerprintSource,
+        sourceName: fingerprintName,
         targetLanguage: props.targetLanguage ?? spec.targetLanguage,
         settings: current,
         secrets: apiKey ? [apiKey] : [],
@@ -380,6 +386,9 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
         credentialRevision,
         revalidateLiveState,
         plan,
+        ...(scheduledProject
+          ? { approvalSource: { source: fingerprintSource, sourceName: fingerprintName } }
+          : {}),
         engineMode: getEngineMode(),
         lifecycleRegistry: sharedLifecycleRegistry,
         lifecycleScope: props.toolId,

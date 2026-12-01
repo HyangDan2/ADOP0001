@@ -59,6 +59,17 @@ async function closePanel(page: Page): Promise<void> {
   await expect(page.getByTestId('project-panel')).toHaveCount(0);
 }
 
+const ENDPOINT = 'https://api.example.invalid/v1/chat/completions';
+
+function sseBody(answer: string): string {
+  const frames = [`data: ${JSON.stringify({ choices: [{ delta: { content: answer }, index: 0 }] })}\n\n`];
+  frames.push(
+    `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop', index: 0 }], usage: { prompt_tokens: 100, completion_tokens: 10 } })}\n\n`,
+  );
+  frames.push('data: [DONE]\n\n');
+  return frames.join('');
+}
+
 async function configureConnection(page: Page): Promise<void> {
   await clickMenuItem(page, 'connection-settings');
   await page.getByTestId('connection-base-url').fill('https://api.example.invalid/v1');
@@ -231,6 +242,40 @@ test.describe('WO-UAT-04 — workspace execution and simplified AI configuration
     await expect(page.getByTestId('hybrid-body-params')).toContainText('Temperature 0.2');
     await page.screenshot({ path: path.join(OUT, 'qa06-hybrid-project-1440.png') });
     await page.getByTestId('hybrid-cancel').click();
+  });
+
+  test('QA-06b: an approved project request sends the project bundle, not one file', async ({ page }) => {
+    await page.goto('#/shiori');
+    await importZip(page, 'account-service.zip', await projectZip({ 'src/util.ts': UTIL, 'src/nested/main.ts': MAIN }));
+    await closePanel(page);
+    await openWorkspaceFile(page, 'src/nested/main.ts');
+    await configureConnection(page);
+    await setEngineMode(page, 'b');
+
+    let sent: { messages?: Array<{ role: string; content: string }>; temperature?: number; stream?: boolean } | null = null;
+    await page.route(ENDPOINT, async (route) => {
+      sent = route.request().postDataJSON();
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+        body: sseBody(JSON.stringify({ version: 1, summary: 'ok', proposals: [], notes: [] })),
+      });
+    });
+
+    await page.getByTestId('hybrid-open').click();
+    await expect(page.getByTestId('hybrid-project-context')).toContainText('folder:account-service');
+    await page.getByTestId('hybrid-consent').check();
+    await page.getByTestId('hybrid-send').click();
+    await expect(page.getByTestId('hybrid-result')).toBeVisible({ timeout: 30_000 });
+
+    const payload = sent as { messages?: Array<{ role: string; content: string }>; temperature?: number; stream?: boolean } | null;
+    const user = payload?.messages?.find((message) => message.role === 'user')?.content ?? '';
+    // The approved payload is the project bundle (both files), not the one editor file.
+    expect(user).toContain('src/nested/main.ts');
+    expect(user).toContain('src/util.ts');
+    expect(user).toContain('PROJECT FACTS');
+    expect(payload?.temperature).toBe(0.2);
+    await page.screenshot({ path: path.join(OUT, 'qa06b-project-send-1440.png') });
   });
 
   test('QA-07: embedding asks before sending and falls back locally', async ({ page }) => {

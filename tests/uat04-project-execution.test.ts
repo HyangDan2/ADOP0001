@@ -31,7 +31,7 @@ import {
   workspaceProjectRef,
   workspaceSnapshot,
 } from '../src/lib/workspaceStore';
-import { planHybridRequest } from '../src/engine/hybrid/requestPlan';
+import { inputsFingerprintFor, planHybridRequest } from '../src/engine/hybrid/requestPlan';
 import { DEFAULT_CONNECTION_SETTINGS, REQUEST_POLICY } from '../src/engine/hybrid/settings';
 import { createMemoryApiKey } from '../src/engine/hybrid/settings';
 import {
@@ -315,6 +315,43 @@ describe('WO-UAT-04 §1 — a project request carries the project, not one file'
     expect(plan.built.sections.localAnalysis).toContain('PROJECT FACTS');
     // The message text itself carries the project facts, not a hidden field.
     expect(plan.preview.messages.some((message) => message.content.includes('PROJECT FACTS'))).toBe(true);
+  });
+
+  it('recomputes the same approval identity from the project bundle at send time', async () => {
+    // The preview hashes the project bundle; the send path must hash the same
+    // bytes or a project request could never be approved.
+    const index = await fixtureIndex();
+    const prepared = prepareProjectExecution({
+      project: project(),
+      index,
+      toolId: 'shiori',
+      focusPath: 'src/nested/main.ts',
+      tokenBudget: 8000,
+    });
+    const settings = { ...DEFAULT_CONNECTION_SETTINGS, baseUrl: 'https://api.example.invalid/v1', model: 'gpt-test' };
+    const plan = await planHybridRequest({
+      toolId: 'shiori',
+      source: MAIN,
+      sourceName: 'main.ts',
+      settings,
+      projectContext: {
+        workspaceId: prepared.trace.workspaceId,
+        workspaceRevision: prepared.trace.workspaceRevision,
+        indexRevision: prepared.trace.indexRevision,
+        focusPath: prepared.trace.focusPath ?? 'src/nested/main.ts',
+        bundle: prepared.bundle,
+        facts: prepared.facts,
+        trace: prepared.trace,
+      },
+    });
+    const recomputed = await inputsFingerprintFor({
+      toolId: 'shiori',
+      source: prepared.bundle,
+      sourceName: `project:${prepared.trace.workspaceId}`,
+      settings,
+      secrets: [],
+    });
+    expect(recomputed).toBe(plan.inputsFingerprint);
   });
 
   it('keeps a single-file request unchanged when no project context is supplied', async () => {

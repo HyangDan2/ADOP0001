@@ -53,7 +53,9 @@ runner, adapters, artifact lifecycle and export guard are the ones that run.
   and facts, LLM/Embedding profile independence and non-persistence, the fixed
   request policy, and embedding retrieval (unconfigured / unapproved / ranked /
   cache invalidation / fallback).
-- `tests/e2e/uat04.spec.ts` — QA-01 … QA-08 in Chromium: one mode button and
+- `tests/e2e/uat04.spec.ts` — QA-01 … QA-08 in Chromium (plus QA-06b: an
+  approved project request actually sends the project bundle and the fixed body
+  parameters): one mode button and
   modal, no chips and no kebab duplicate, draft survival across a switch, the
   two three-field profiles and the absence of all twelve removed controls, the
   project run's trace with the subfolder dependency, A→B context isolation, the
