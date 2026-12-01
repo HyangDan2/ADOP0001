@@ -13,6 +13,19 @@ import { expect, type Locator, type Page } from '@playwright/test';
  * These helpers open the right container first, so specs read as one action.
  */
 
+/**
+ * WO-UAT-04 §2 — the six tool chips are gone. The header shows the active mode
+ * in one button; choosing another one goes through the mode modal. Every spec
+ * that used to click `tab-<tool>` directly uses this helper instead.
+ */
+export async function switchTool(page: Page, toolId: string): Promise<void> {
+  await page.getByTestId('mode-button').click();
+  await expect(page.getByTestId('mode-modal')).toBeVisible();
+  await page.getByTestId(`mode-option-${toolId}`).click();
+  await expect(page.getByTestId('mode-modal')).toHaveCount(0);
+  await expect(page.getByTestId('mode-button')).toHaveAttribute('data-tool', toolId);
+}
+
 export async function openStatusMenu(page: Page): Promise<void> {
   const chip = page.getByTestId('status-dropdown');
   if ((await chip.getAttribute('data-state')) !== 'open') await chip.click();

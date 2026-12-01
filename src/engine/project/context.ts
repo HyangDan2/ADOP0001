@@ -11,7 +11,7 @@ import type { ProjectIndex } from './types';
  * and anything that does not fit is reported instead of being silently cut.
  */
 
-export type ContextReason = 'seed' | 'symbol-match' | 'dependency' | 'dependent' | 'project';
+export type ContextReason = 'seed' | 'symbol-match' | 'dependency' | 'dependent' | 'project' | 'semantic';
 
 export interface ProjectContextFile {
   path: string;
@@ -42,6 +42,11 @@ export interface ProjectContextRequest {
   filePath?: string;
   /** Free text matched against symbol names (case-insensitive substrings). */
   query?: string;
+  /**
+   * WO-UAT-04: files a semantic (embedding) retrieval found. They are seeds like
+   * a symbol match, so dependency expansion decides what comes with them.
+   */
+  extraSeeds?: string[];
   tokenBudget: number;
   maxFiles?: number;
   /** How many dependency hops to follow from the seeds (default 2). */
@@ -118,6 +123,13 @@ export function selectProjectContext(index: ProjectIndex, request: ProjectContex
     scores.set(analysis.file.path, (scores.get(analysis.file.path) ?? 0) + found.length * 10);
   }
 
+  // WO-UAT-04: embedding hits are seeds too — but below the focus file.
+  for (const path of request.extraSeeds ?? []) {
+    if (!know(path)) continue;
+    if (!reasons.has(path)) reasons.set(path, 'semantic');
+    scores.set(path, (scores.get(path) ?? 0) + 50);
+  }
+
   const outgoing = new Map<string, string[]>();
   const incoming = new Map<string, string[]>();
   for (const edge of index.graph.edges) {
@@ -128,7 +140,7 @@ export function selectProjectContext(index: ProjectIndex, request: ProjectContex
 
   let frontier = [...reasons.keys()].filter((path) => {
     const reason = reasons.get(path);
-    return reason === 'seed' || reason === 'symbol-match';
+    return reason === 'seed' || reason === 'symbol-match' || reason === 'semantic';
   });
   for (let hop = 0; hop < depth; hop += 1) {
     const next: string[] = [];

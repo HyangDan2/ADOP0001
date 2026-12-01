@@ -19,6 +19,7 @@
  */
 
 import type { ToolId } from '../../adapters/types';
+import type { PromptStrategy } from '../../adapters/types';
 import { listExamples } from '../../lib/fewShotStore';
 import { readPrompt } from '../../lib/promptStore';
 import { sha256Hex } from '../../lib/util';
@@ -35,6 +36,7 @@ import { redactionPolicyFingerprint, redactionPolicyStore } from './redactionPol
 import { connectionSettingsStore, settingsFingerprint, type ConnectionSettings } from './settings';
 import { scopeAnalysisToSelection, scopeAnalysisToExcluded, sectionsOfMarkdown, type LineRange } from './sourceScope';
 import { countMessageTokens } from './tokenAccounting';
+import type { ProjectExecutionTrace } from '../project/execution';
 
 export interface HybridRequestPlanInput {
   toolId: ToolId;
@@ -61,8 +63,29 @@ export interface HybridRequestPlanInput {
   providerId?: string;
   /** INT-006: the capabilities of the client that will send (overrides the registry). */
   capabilities?: ProviderCapabilities;
+  /**
+   * WO-UAT-04 §3: the "Prompt Strategy" control is gone. The strategy is the
+   * operator's own few-shot list: at least one enabled example means few-shot,
+   * none means zero-shot. This field exists for tests and for a caller that
+   * needs to force one.
+   */
+  promptStrategy?: PromptStrategy;
   /** INT-001: the session credential revision when this preview was created. */
   credentialRevision?: number;
+  /**
+   * WO-UAT-04: the active Workspace project's selected context. When present it
+   * becomes the source (the focus file is its seed) and its facts join the local
+   * analysis, so one request covers the project instead of one file.
+   */
+  projectContext?: {
+    workspaceId: string;
+    workspaceRevision: number;
+    indexRevision: number;
+    focusPath: string;
+    bundle: string;
+    facts: string;
+    trace: ProjectExecutionTrace;
+  };
 }
 
 export interface HybridRequestPlan {
@@ -103,6 +126,8 @@ export interface HybridRequestPlan {
   approvalUsed?: boolean;
   /** INT-007: the sections the operator allowed (Kotoha). */
   sendSections?: { selected: LineRange[]; excluded: LineRange[] };
+  /** WO-UAT-04: what the project run referenced (absent for a single-file request). */
+  projectTrace?: ProjectExecutionTrace;
 }
 
 function budgetSettingsFor(settings: ConnectionSettings): BudgetSettings {
@@ -172,20 +197,29 @@ export async function planHybridRequest(input: HybridRequestPlanInput): Promise<
   const contextProfile = contextProfileFor(provider.profile, capabilities);
   const focusTerms = input.focusTerms ?? focusTermsFrom(operatorInstruction);
   const limited = input.sectionSelection ? maskUnselectedSections(input.source, input.sectionSelection) : null;
-  const source = limited?.source ?? input.source;
+  // WO-UAT-04: a project request carries the selected project bundle as its
+  // source and the project facts as local analysis; the focus file is the seed
+  // that produced the selection (`prepareProjectExecution`).
+  const projectContext = input.sectionSelection ? undefined : input.projectContext;
+  const source = projectContext ? projectContext.bundle : limited?.source ?? input.source;
+  const sourceName = projectContext ? `project:${projectContext.trace.workspaceId}` : input.sourceName;
   // INT-007: the local analysis is filtered to the approved scope too; the model
   // must not learn about a section the operator did not tick.
-  const initialAnalysis = limited
+  const scopedAnalysis = limited
     ? scopeAnalysisToExcluded(input.localAnalysis ?? '', limited.excluded).text
     : input.localAnalysis ?? '';
+  const initialAnalysis = projectContext
+    ? [scopedAnalysis, projectContext.facts].filter(Boolean).join('\n\n')
+    : scopedAnalysis;
 
   const build = (sourceText: string, fewShotBudget: number, localAnalysis = initialAnalysis): BuiltPrompt =>
     buildPrompt({
       toolId: input.toolId,
-      strategy: settings.promptStrategy,
+      strategy:
+        input.promptStrategy ?? (examples.some((example) => example.enabled) ? 'few-shot' : 'zero-shot'),
       operatorInstruction,
       localAnalysis,
-      source: { name: input.sourceName, text: sourceText },
+      source: { name: sourceName, text: sourceText },
       examples,
       targetLanguage: input.targetLanguage,
       outputSchema: input.outputSchema,
@@ -273,7 +307,7 @@ export async function planHybridRequest(input: HybridRequestPlanInput): Promise<
   });
 
   const identity = await requestIdentityOf({
-    input,
+    input: { ...input, source: projectContext ? projectContext.bundle : input.source, sourceName },
     settings,
     operatorInstruction,
     examples,
@@ -293,6 +327,7 @@ export async function planHybridRequest(input: HybridRequestPlanInput): Promise<
     budget,
     preview,
     body,
+    ...(projectContext ? { projectTrace: projectContext.trace } : {}),
     settingsFingerprint: settingsFingerprint(settings),
     inputsFingerprint: identity.fingerprint,
     credentialRevision: input.credentialRevision ?? 0,
@@ -333,6 +368,7 @@ type FingerprintInput = Pick<
   | 'providerId'
   | 'capabilities'
   | 'credentialRevision'
+  | 'promptStrategy'
 >;
 
 interface FingerprintArgs {
@@ -402,6 +438,7 @@ async function requestIdentityOf(args: FingerprintArgs): Promise<RequestIdentity
     operatorInstruction: args.operatorInstruction,
     examples: args.examples.map(exampleIdentity).sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
     settings: settingsFingerprint(args.settings),
+    promptStrategy: args.input.promptStrategy ?? null,
     secrets: secretFingerprints,
     credentialRevision: args.input.credentialRevision ?? 0,
     redactionPolicyRevision: redactionPolicyStore.revision(),

@@ -1,5 +1,19 @@
 /**
- * WO-04 — AI connection settings.
+ * WO-04 / WO-UAT-04 §3 — AI connection settings.
+ *
+ * WO-UAT-04 simplifies the surface to two independent profiles:
+ *
+ *   LLM        base_url · model · API key
+ *   Embedding  base_url · model · API key   (see `embedding.ts`)
+ *
+ * The ten generation controls that used to live here (temperature, context
+ * window, input/output limits, few-shot budget, provider-profile editor, request
+ * timeout, streaming, structured output, prompt strategy, redaction-policy
+ * editor) are gone from the UI *and* from persistence. Their old stored values
+ * are deliberately ignored by `normalizeConnectionSettings`: an operator who set
+ * `temperature: 1.8` in an earlier build must not silently keep sending 1.8 after
+ * the control that showed it was removed (`REQUEST_POLICY` is what the body
+ * uses). That is the "no implicit application of stored values" rule.
  *
  * Two rules shape this module:
  *
@@ -7,9 +21,8 @@
  *    localStorage, IndexedDB, the console or an export. `write()` cannot store
  *    one even by accident: it serialises an explicit field list, not the caller's
  *    object.
- * 2. Everything except the key is a plain, reviewable preference (Base URL, model,
- *    sampling, limits, timeout, streaming, prompt strategy), so a reload does not
- *    lose the connection the user configured.
+ * 2. Everything except the key is a plain, reviewable preference (Base URL,
+ *    model), so a reload does not lose the connection the user configured.
  *
  * "Test connection" sends one minimal message and nothing else: the function has
  * no parameter for a source file, so no user code can reach it.
@@ -59,6 +72,26 @@ export const DEFAULT_CONNECTION_SETTINGS: ConnectionSettings = {
   promptStrategy: 'zero-shot',
 };
 
+/**
+ * WO-UAT-04 §3 — the fixed request policy.
+ *
+ * These are protocol/behaviour constants of this build, not user preferences:
+ * every request body is built from them (and from the provider capability
+ * profile's ceilings), never from a value left in storage by an older build.
+ * They are the Phase 5C defaults, kept as they were so a simplified connection
+ * behaves exactly like an unconfigured one did.
+ */
+export const REQUEST_POLICY = {
+  temperature: 0.2,
+  contextLimit: 32768,
+  maxInputTokens: 16384,
+  maxOutputTokens: 4096,
+  fewShotTokenBudget: 2048,
+  requestTimeoutMs: 120_000,
+  streaming: true,
+  structuredOutput: false,
+} as const;
+
 export const SETTING_BOUNDS = {
   temperature: { min: 0, max: 2, step: 0.1 },
   contextLimit: { min: 1024, max: 2_000_000, step: 1024 },
@@ -93,57 +126,30 @@ export function settingsFingerprint(settings: ConnectionSettings): string {
 }
 
 /** The persisted shape — an explicit list, so a new field is never saved by accident. */
-const PERSISTED_FIELDS: ConnectionField[] = [
-  'baseUrl',
-  'model',
-  'providerId',
-  'temperature',
-  'contextLimit',
-  'maxInputTokens',
-  'maxOutputTokens',
-  'fewShotTokenBudget',
-  'requestTimeoutMs',
-  'streaming',
-  'structuredOutput',
-  'promptStrategy',
-];
+const PERSISTED_FIELDS: ConnectionField[] = ['baseUrl', 'model'];
 
-function clampNumber(value: unknown, fallback: number, bounds: { min: number; max: number }): number {
-  const numeric = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
-  if (!Number.isFinite(numeric)) return fallback;
-  return Math.min(bounds.max, Math.max(bounds.min, numeric));
-}
-
-/** Coerces anything (a stored record, a form value) into valid settings. */
+/**
+ * Coerces anything (a stored record, a form value) into valid settings.
+ *
+ * WO-UAT-04: only `baseUrl` and `model` come from the record. Every other field
+ * is the fixed request policy, so a legacy record cannot re-introduce a removed
+ * control into the request body.
+ */
 export function normalizeConnectionSettings(raw: unknown): ConnectionSettings {
   const record = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<ConnectionField, unknown>>;
   return {
     baseUrl: typeof record.baseUrl === 'string' ? record.baseUrl.trim() : DEFAULT_CONNECTION_SETTINGS.baseUrl,
     model: typeof record.model === 'string' ? record.model.trim() : DEFAULT_CONNECTION_SETTINGS.model,
-    providerId:
-      typeof record.providerId === 'string' ? record.providerId.trim() : DEFAULT_CONNECTION_SETTINGS.providerId,
-    temperature: clampNumber(record.temperature, DEFAULT_CONNECTION_SETTINGS.temperature, SETTING_BOUNDS.temperature),
-    contextLimit: clampNumber(record.contextLimit, DEFAULT_CONNECTION_SETTINGS.contextLimit, SETTING_BOUNDS.contextLimit),
-    maxInputTokens: clampNumber(record.maxInputTokens, DEFAULT_CONNECTION_SETTINGS.maxInputTokens, SETTING_BOUNDS.maxInputTokens),
-    maxOutputTokens: clampNumber(
-      record.maxOutputTokens,
-      DEFAULT_CONNECTION_SETTINGS.maxOutputTokens,
-      SETTING_BOUNDS.maxOutputTokens,
-    ),
-    fewShotTokenBudget: clampNumber(
-      record.fewShotTokenBudget,
-      DEFAULT_CONNECTION_SETTINGS.fewShotTokenBudget,
-      SETTING_BOUNDS.fewShotTokenBudget,
-    ),
-    requestTimeoutMs: clampNumber(
-      record.requestTimeoutMs,
-      DEFAULT_CONNECTION_SETTINGS.requestTimeoutMs,
-      SETTING_BOUNDS.requestTimeoutMs,
-    ),
-    streaming: typeof record.streaming === 'boolean' ? record.streaming : DEFAULT_CONNECTION_SETTINGS.streaming,
-    structuredOutput:
-      typeof record.structuredOutput === 'boolean' ? record.structuredOutput : DEFAULT_CONNECTION_SETTINGS.structuredOutput,
-    promptStrategy: record.promptStrategy === 'few-shot' ? 'few-shot' : 'zero-shot',
+    providerId: '',
+    temperature: REQUEST_POLICY.temperature,
+    contextLimit: REQUEST_POLICY.contextLimit,
+    maxInputTokens: REQUEST_POLICY.maxInputTokens,
+    maxOutputTokens: REQUEST_POLICY.maxOutputTokens,
+    fewShotTokenBudget: REQUEST_POLICY.fewShotTokenBudget,
+    requestTimeoutMs: REQUEST_POLICY.requestTimeoutMs,
+    streaming: REQUEST_POLICY.streaming,
+    structuredOutput: REQUEST_POLICY.structuredOutput,
+    promptStrategy: 'zero-shot',
   };
 }
 

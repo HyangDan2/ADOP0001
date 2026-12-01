@@ -102,10 +102,16 @@ test.describe('HD2Lab Aomatsukan live application', () => {
     await page.goto('./');
     await expect(page.locator('.topbar')).toBeVisible();
     await expect(page.getByText('HD2Lab 青松館')).toBeVisible();
+    // WO-UAT-04 §2: one mode button in the header, six entries in its modal.
+    await expect(page.getByTestId('mode-button')).toHaveAttribute('data-tool', 'shiori');
+    await page.getByTestId('mode-button').click();
+    await expect(page.getByTestId('mode-modal')).toBeVisible();
     for (const tool of ['shiori', 'yayoi', 'kozue', 'haruhi', 'kotoha', 'takane']) {
-      await expect(page.getByTestId(`tab-${tool}`)).toBeVisible();
+      await expect(page.getByTestId(`mode-option-${tool}`)).toBeVisible();
     }
     await expect(page.getByTestId('tab-takane')).toContainText('仕様書→コード');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('mode-modal')).toHaveCount(0);
     await expect(page.getByTestId('workspace-toggle')).toBeVisible();
 
     // WO-UAT-01 §3: the drawer starts closed on first entry but stays mounted.

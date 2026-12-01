@@ -10,7 +10,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { openProjectIntelligence } from './shellAccess';
+import { openProjectIntelligence, switchTool } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(HERE, '../../.playwright-artifacts/g7');
@@ -47,7 +47,7 @@ test('G6-RES-004: Mermaid is not requested until the diagram view opens, then lo
 
   const before = await page.evaluate(() => (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0);
   const started = Date.now();
-  await page.getByTestId('tab-kozue').click();
+  await switchTool(page, 'kozue');
   await expect(page.getByTestId('kozue-diagram').locator('svg')).toHaveCount(1, { timeout: 30_000 });
   const elapsed = Date.now() - started;
   const after = await page.evaluate(() => (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0);

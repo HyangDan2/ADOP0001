@@ -26,11 +26,17 @@ import {
 } from '../lib/workspace';
 import {
   adoptWorkspace,
+  projectIdForFolder,
   renameWorkspaceFile,
+  setWorkspaceFocus,
+  setWorkspaceIndex,
   useWorkspace,
   workspaceEntryAt,
   workspaceFileAt,
+  workspaceSnapshot,
 } from '../lib/workspaceStore';
+import { indexWorkspaceProject } from '../engine/project/execution';
+import { saveProjectIndex } from '../lib/project/store';
 
 const MAX_ATTACH_BYTES = 512 * 1024;
 
@@ -88,10 +94,26 @@ export function WorkspacePanel(props: {
   const adopt = (name: string, entries: { path: string; file: File }[]) => {
     // A new folder invalidates any read that started against the old one.
     readGuard.invalidate();
-    adoptWorkspace({ rootName: name, entries, projectId: 'workspace', origin: 'folder' });
+    // WO-UAT-04: the picked folder becomes a named project (no fixed id), and it
+    // is indexed through the same pipeline a sample uses, so the panel and every
+    // tool's project context see one project.
+    const projectId = projectIdForFolder(name, 'folder');
+    adoptWorkspace({ rootName: name, entries, projectId, origin: 'folder' });
     setSelectedPath(null);
     setError(null);
     announce(`${name} を読み込みました（${entries.length} ファイル）`);
+    const revision = workspaceSnapshot().revision;
+    void (async () => {
+      try {
+        const indexed = await indexWorkspaceProject(entries, null);
+        if (!setWorkspaceIndex(indexed.index, { projectId, expectRevision: revision })) return;
+        void saveProjectIndex(projectId, indexed.index).catch(() => false);
+        announce(`索引を作成しました（${indexed.index.stats.fileCount} ファイル、シンボル ${indexed.index.stats.symbolCount}）`);
+      } catch {
+        // A project that cannot be indexed is still usable as files; the panel says so.
+        announce(`${name} を読み込みました（索引は作成できませんでした）`);
+      }
+    })();
   };
 
   const clickFolderInput = () => document.getElementById('workspace-folder-fallback')?.click();
@@ -138,6 +160,8 @@ export function WorkspacePanel(props: {
       // A newer click (or a new folder) happened while this read was running.
       if (!readGuard.current(token)) return;
       setSelectedPath(node.path);
+      // WO-UAT-04: this file is the project-context seed (focus) from now on.
+      setWorkspaceFocus(node.path);
       props.onOpenFile(target, payload);
       // The drawer overlays the input panel, so it gets out of the way once the
       // file is handed over; the project, the filter and the selection stay.

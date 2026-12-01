@@ -172,8 +172,8 @@ test.describe('WO-UAT-02 — workspace UX and document round trip', () => {
     // Input, output and the selected tool survived the whole detour.
     await expect(editor).toHaveValue(SOURCE);
     await expect(page.getByTestId('shiori-preview')).toContainText('addEntry');
-    // The switcher is a nav of buttons, so the selected tool is marked with aria-current.
-    await expect(page.getByTestId('tab-shiori')).toHaveAttribute('aria-current', 'true');
+    // WO-UAT-04 §2: the mode button names the tool that is still selected.
+    await expect(page.getByTestId('mode-button')).toHaveAttribute('data-tool', 'shiori');
     await page.screenshot({ path: path.join(OUT, 'qa01-drawer-1440.png') });
   });
 

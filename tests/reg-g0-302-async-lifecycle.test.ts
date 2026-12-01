@@ -36,11 +36,12 @@ vi.mock('../src/engine/hybrid/orchestrator', async (importOriginal) => {
   return { ...actual, runHybridPass: mocks.run, applyAccepted: mocks.apply };
 });
 
+// WO-UAT-04: streaming (like every generation control) is part of the fixed
+// request policy, so the fixture uses the store's own normalised settings.
 const SETTINGS = {
   ...DEFAULT_CONNECTION_SETTINGS,
   baseUrl: 'https://api.example.invalid/v1',
   model: 'gpt-test',
-  streaming: false,
 };
 let OUTPUT_A: ToolOutput<'shiori'>;
 let OUTPUT_B: ToolOutput<'shiori'>;

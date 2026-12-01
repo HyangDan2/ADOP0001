@@ -14,7 +14,7 @@
  * file (the push is refused with `without workflows permission`).
  */
 import { expect, test, type Page } from '@playwright/test';
-import { loadTakaneSample } from './shellAccess';
+import { loadTakaneSample, switchTool } from './shellAccess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,7 +89,7 @@ test.describe('Phase 4 — final QA gate', () => {
     expect(spec).not.toMatch(CJK);
 
     // Yayoi: the pseudocode.
-    await page.getByTestId('tab-yayoi').click();
+    await switchTool(page, 'yayoi');
     await expect
       .poll(async () => (await page.getByTestId('yayoi-output').innerText()).length, { timeout: 30_000 })
       .toBeGreaterThan(100);
@@ -97,14 +97,14 @@ test.describe('Phase 4 — final QA gate', () => {
     expect(pseudocode).not.toMatch(CJK);
 
     // Kozue: the diagram text (rendered mermaid SVG).
-    await page.getByTestId('tab-kozue').click();
+    await switchTool(page, 'kozue');
     await expect(page.getByTestId('kozue-diagram').locator('svg')).toHaveCount(1, { timeout: 30_000 });
     const diagram = await page.getByTestId('kozue-diagram').innerText();
     expect(diagram.length).toBeGreaterThan(10);
     expect(diagram).not.toMatch(CJK);
 
     // Haruhi: the generated test code, for every framework the UI offers.
-    await page.getByTestId('tab-haruhi').click();
+    await switchTool(page, 'haruhi');
     const frameworks = ['Vitest', 'Jest', 'Pytest', 'JUnit 5', 'Go testing'];
     for (const framework of frameworks) {
       await page.getByTestId('haruhi-framework').selectOption({ label: framework });
@@ -115,7 +115,7 @@ test.describe('Phase 4 — final QA gate', () => {
     }
 
     // Takane: the generated source for each target, from a specification.
-    await page.getByTestId('tab-takane').click();
+    await switchTool(page, 'takane');
     // WO-UAT-03: the specification sample is a workspace project file.
     await loadTakaneSample(page);
     await page.getByTestId('takane-tab-code').click();

@@ -22,15 +22,12 @@ function sseBody(answer: string): string {
   return frames.join('');
 }
 
-async function configure(page: Page, options: { redaction?: string } = {}) {
+async function configure(page: Page) {
   await page.getByTestId('kebab-button').click();
   await page.getByTestId('connection-settings').click();
   await page.getByTestId('connection-base-url').fill('https://api.example.invalid/v1');
   await page.getByTestId('connection-model').fill('gpt-test');
   await page.getByTestId('connection-api-key').fill('sk-test-0123456789abcdef');
-  if (options.redaction) {
-    await page.getByTestId('connection-redaction-policy').fill(options.redaction);
-  }
   await page.getByTestId('connection-save').click();
   await expect(page.getByTestId('connection-save-state')).toContainText('保存しました');
   await page.getByTestId('connection-close').click();
@@ -41,8 +38,17 @@ async function configure(page: Page, options: { redaction?: string } = {}) {
 test.describe('Phase 5C.2 — runtime integration', () => {
   test('the preview names the body parameters and sends the operator redaction', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    // WO-UAT-04 §3 removed the redaction-policy editor. The boundary itself is
+    // unchanged, so the policy is seeded the way an older build would have left
+    // it — the request must still redact it.
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'adop0001.hybrid.redaction.v1',
+        JSON.stringify({ customPatterns: [{ id: 'emp', pattern: 'EMP-\\d{6}' }], disabled: [] }),
+      );
+    });
     await page.goto('#/shiori');
-    await configure(page, { redaction: 'emp=EMP-\\d{6}' });
+    await configure(page);
     await page.getByTestId('source-editor').fill(
       ['export function charge(amount: number) {', '  // employee EMP-123456 approved this', '  return amount > 0;', '}', ''].join('\n'),
     );

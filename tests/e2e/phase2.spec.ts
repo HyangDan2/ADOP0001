@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { loadKotohaSample, openWorkspaceFile, openWorkspaceFiles } from './shellAccess';
+import { loadKotohaSample, openWorkspaceFile, openWorkspaceFiles, switchTool } from './shellAccess';
 import {
   imageDocx,
   mergedTableDocx,
@@ -58,11 +58,11 @@ test.describe('Phase 2 — data integrity (KOT-001~004, APP-001)', () => {
     const marker = 'export function kohaku(value: number) { return value * 7; } // REG-01-MARKER';
     await page.getByTestId('source-editor').fill(marker);
 
-    await page.getByTestId('tab-haruhi').click();
+    await switchTool(page, 'haruhi');
     await expect(page.getByTestId('haruhi-output')).toBeVisible();
     await expect(page.getByTestId('source-editor')).not.toHaveValue(/REG-01-MARKER/);
 
-    await page.getByTestId('tab-shiori').click();
+    await switchTool(page, 'shiori');
     await expect(page.getByTestId('source-editor')).toHaveValue(/REG-01-MARKER/);
     await expect(page.getByTestId('draft-state')).toContainText('下書き保存済み');
   });

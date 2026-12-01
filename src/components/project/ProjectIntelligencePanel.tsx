@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolId } from '../../adapters/types';
-import { buildProjectIndex } from '../../engine/project';
-import { PROJECT_TOOLS, buildProjectToolBundle } from '../../engine/project/bundles';
+import type { EngineResult } from '../../adapters/types';
+import type { ToolOutput } from '../../engine/core/contracts';
+import { PROJECT_TOOLS } from '../../engine/project/bundles';
 import { selectProjectContext } from '../../engine/project/context';
-import type { ProjectIndex } from '../../engine/project/types';
+import {
+  convertKotohaProjectDocuments,
+  indexWorkspaceProject,
+  prepareProjectExecution,
+  renderTrace,
+  runProjectExecution,
+  type KotohaDocumentResult,
+  type ProjectExecutionTrace,
+} from '../../engine/project/execution';
 import { planProjectHybridRequest } from '../../features/project/projectAnalysis';
 import {
   PROJECT_IMPORT_LIMITS,
@@ -12,8 +21,27 @@ import {
   type ProjectFileLike,
 } from '../../lib/project/importSources';
 import { loadProjectIndex, saveProjectIndex } from '../../lib/project/store';
+import {
+  adoptWorkspace,
+  projectIdForFolder,
+  setWorkspaceIndex,
+  useWorkspace,
+  workspaceSnapshot,
+  workspaceProjectRef,
+  type WorkspaceEntry,
+} from '../../lib/workspaceStore';
+import { semanticSearch, type SemanticSearchResult } from '../../engine/project/semanticSearch';
 
-const PROJECT_ID = 'workspace';
+/**
+ * WO-UAT-04 §1 — the project panel reads the *active Workspace project*.
+ *
+ * Importing here is the same import the drawer performs: the files become the
+ * open project (`adoptWorkspace`), the index is built once
+ * (`indexWorkspaceProject`), installed in the workspace (`setWorkspaceIndex`)
+ * and stored under the project's own id. The panel no longer owns a private
+ * index under a fixed id, so the explorer, every tool's project context and this
+ * analysis can never disagree about which project is open.
+ */
 
 interface PlanSummary {
   allowed: boolean;
@@ -25,6 +53,18 @@ interface PlanSummary {
   inputTokens: number;
   fingerprint: string;
   files: number;
+}
+
+interface RunSummary {
+  toolId: ToolId;
+  workspaceId: string;
+  revision: number;
+  files: number;
+  tokens: number;
+  truncated: boolean;
+  diagnostics: number;
+  documents?: KotohaDocumentResult[];
+  outputSummary: string;
 }
 
 function asFileLikes(files: FileList): ProjectFileLike[] {
@@ -45,8 +85,35 @@ function downloadText(fileName: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
+function outputSummaryOf(toolId: ToolId, result: EngineResult<ToolOutput<ToolId>>): string {
+  switch (toolId) {
+    case 'shiori': {
+      const model = (result.output as ToolOutput<'shiori'>).model;
+      return `契約 ${model.contracts.length} · ルール ${model.guardCount} · 依存 ${model.dependencies.length}`;
+    }
+    case 'yayoi': {
+      const output = result.output as ToolOutput<'yayoi'>;
+      return `ブロック ${output.blocks.length} · 文 ${output.stats.statements}`;
+    }
+    case 'kozue': {
+      const output = result.output as ToolOutput<'kozue'>;
+      return `${output.activeKind} · ${output.mermaid[output.activeKind].split('\n').length} 行の Mermaid`;
+    }
+    case 'haruhi': {
+      const output = result.output as ToolOutput<'haruhi'>;
+      return `テスト ${output.cases.length} 件 · ${output.code.split('\n').length} 行`;
+    }
+    case 'takane': {
+      const output = result.output as ToolOutput<'takane'>;
+      return `生成 ${output.files?.length ?? 0} ファイル`;
+    }
+    default:
+      return '生成しました';
+  }
+}
+
 export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [index, setIndex] = useState<ProjectIndex | null>(null);
+  const workspace = useWorkspace();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -55,43 +122,74 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
   const [toolId, setToolId] = useState<ToolId>('shiori');
   const [budget, setBudget] = useState(8000);
   const [plan, setPlan] = useState<PlanSummary | null>(null);
+  const [trace, setTrace] = useState<ProjectExecutionTrace | null>(null);
+  const [run, setRun] = useState<RunSummary | null>(null);
+  const [semantic, setSemantic] = useState<SemanticSearchResult | null>(null);
+  const [embeddingOpen, setEmbeddingOpen] = useState(false);
   const folderInput = useRef<HTMLInputElement>(null);
+
+  const index = workspace.index;
 
   useEffect(() => {
     if (!open) return;
+    if (workspace.index || !workspace.projectId) return;
     let cancelled = false;
+    const projectId = workspace.projectId;
+    const revision = workspace.revision;
     void (async () => {
-      const stored = await loadProjectIndex(PROJECT_ID);
-      if (!cancelled && stored) {
-        setIndex(stored);
+      const stored = await loadProjectIndex(projectId);
+      if (cancelled || !stored || workspaceSnapshot().revision !== revision) return;
+      if (setWorkspaceIndex(stored, { projectId })) {
         setNotice(`保存済みの索引を読み込みました（${stored.stats.fileCount} ファイル）。`);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, workspace.projectId, workspace.revision]);
 
   useEffect(() => {
     folderInput.current?.setAttribute('webkitdirectory', '');
     folderInput.current?.setAttribute('directory', '');
   }, [open]);
 
+  useEffect(() => {
+    if (!index) {
+      setSelectedPath('');
+      return;
+    }
+    if (!selectedPath || !index.files.some((file) => file.path === selectedPath)) {
+      setSelectedPath(index.files[0]?.path ?? '');
+    }
+  }, [index, selectedPath]);
+
   const selection = useMemo(() => {
     if (!index) return null;
     return selectProjectContext(index, {
       ...(selectedPath ? { filePath: selectedPath } : {}),
       ...(query ? { query } : {}),
+      ...(semantic?.state === 'embedding' ? { extraSeeds: semantic.matches.map((match) => match.path) } : {}),
       tokenBudget: budget,
       maxFiles: 20,
     });
-  }, [index, selectedPath, query, budget]);
+  }, [index, selectedPath, query, budget, semantic]);
 
-  const bundle = useMemo(() => {
-    if (!index || !selection) return '';
-    const descriptor = PROJECT_TOOLS.find((entry) => entry.toolId === toolId) ?? PROJECT_TOOLS[0];
-    return buildProjectToolBundle(descriptor, index, selection);
-  }, [index, selection, toolId]);
+  const preview = useMemo(() => {
+    if (!index) return null;
+    const ref = workspaceProjectRef();
+    if (!ref) return null;
+    return prepareProjectExecution({
+      project: ref,
+      index,
+      toolId,
+      ...(selectedPath ? { focusPath: selectedPath } : {}),
+      ...(query ? { query } : {}),
+      ...(semantic?.state === 'embedding' ? { semanticMatches: semantic.matches.map((match) => match.path) } : {}),
+      tokenBudget: budget,
+      maxFiles: 20,
+    });
+  }, [index, selectedPath, query, budget, toolId, workspace.revision, semantic]);
 
   const symbols = useMemo(() => {
     if (!index) return [];
@@ -110,19 +208,44 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
 
   if (!open) return null;
 
-  const applySources = async (sources: Awaited<ReturnType<typeof readProjectFiles>>) => {
-    const built = buildProjectIndex({
-      files: sources.files,
-      skipped: sources.skipped,
-      ...(index ? { previous: index } : {}),
+  /**
+   * One import path for every source (file list, folder, ZIP): adopt the project,
+   * index it, install the index and persist it under the project id. Analyses that
+   * are unchanged (same path, same hash, same language) are reused from the index
+   * that is already open — reuse is content-addressed, so it is safe across a
+   * project switch as well.
+   */
+  const applySources = async (
+    sources: Awaited<ReturnType<typeof readProjectFiles>>,
+    rootName: string,
+    origin: 'folder' | 'files',
+  ) => {
+    const projectId = projectIdForFolder(rootName, origin);
+    const previous = workspaceSnapshot().index;
+    const workspaceEntries: WorkspaceEntry[] = sources.files.map((file) => ({
+      path: file.path,
+      file: new File([file.text], file.path.split('/').pop() ?? file.path, { type: 'text/plain;charset=utf-8' }),
+    }));
+    adoptWorkspace({ rootName, entries: workspaceEntries, projectId, origin });
+    // A file the import refused (a binary, an unsupported extension) is reported
+    // once, from the import itself, not re-discovered from the entries.
+    const indexed = await indexWorkspaceProject(workspaceEntries, previous, sources.skipped);
+    const installed = setWorkspaceIndex(indexed.index, {
+      projectId,
+      expectRevision: workspaceSnapshot().revision,
     });
-    setIndex(built);
-    setSelectedPath(built.files[0]?.path ?? '');
+    if (!installed) {
+      throw new Error('プロジェクトが切り替わったため、この索引は反映しませんでした。');
+    }
+    void saveProjectIndex(projectId, indexed.index).catch(() => false);
+    setRun(null);
     setPlan(null);
+    setTrace(null);
+    setSemantic(null);
     setNotice(
-      `索引を更新しました（${built.stats.fileCount} ファイル、再解析 ${built.stats.parsedFiles}、再利用 ${built.stats.reusedFiles}、スキップ ${built.skipped.length}）。`,
+      `索引を更新しました（${indexed.index.stats.fileCount} ファイル、再解析 ${indexed.parsed}、再利用 ${indexed.reused}、スキップ ${indexed.skipped.length}）。` +
+        ` ワークスペース ${projectId} · revision ${workspaceSnapshot().revision}`,
     );
-    void saveProjectIndex(PROJECT_ID, built);
   };
 
   const importFiles = async (files: FileList | null) => {
@@ -130,7 +253,10 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
     setBusy(true);
     setError(null);
     try {
-      await applySources(await readProjectFiles(asFileLikes(files)));
+      const first = files[0] as File & { webkitRelativePath?: string };
+      const relative = first.webkitRelativePath ?? '';
+      const rootName = relative.includes('/') ? relative.split('/')[0] : 'files';
+      await applySources(await readProjectFiles(asFileLikes(files)), rootName, 'files');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -146,7 +272,8 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
       if (file.size > PROJECT_IMPORT_LIMITS.maxTotalBytes) {
         throw new Error(`ZIP が上限（${PROJECT_IMPORT_LIMITS.maxTotalBytes} バイト）を超えています。`);
       }
-      await applySources(await readProjectZip(new Uint8Array(await file.arrayBuffer())));
+      const rootName = (file.name.replace(/\.zip$/i, '') || 'project').trim();
+      await applySources(await readProjectZip(new Uint8Array(await file.arrayBuffer())), rootName, 'folder');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -177,6 +304,85 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
         fingerprint: result.plan.preview.fingerprint.slice(0, 12),
         files: result.selection.files.length,
       });
+      setTrace(prepareProjectExecution({
+        project: workspaceProjectRef()!,
+        index,
+        toolId,
+        ...(selectedPath ? { focusPath: selectedPath } : {}),
+        ...(query ? { query } : {}),
+        tokenBudget: budget,
+        maxFiles: 20,
+      }).trace);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const executeProject = async () => {
+    if (!index) return;
+    const ref = workspaceProjectRef();
+    if (!ref) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const revision = workspaceSnapshot().revision;
+      const result = await runProjectExecution(
+        {
+          project: ref,
+          index,
+          toolId,
+          ...(selectedPath ? { focusPath: selectedPath } : {}),
+          ...(query ? { query } : {}),
+          ...(semantic?.state === 'embedding' ? { semanticMatches: semantic.matches.map((match) => match.path) } : {}),
+          tokenBudget: budget,
+          maxFiles: 20,
+        },
+        { isCurrent: () => workspaceSnapshot().revision === revision },
+      );
+      if (result.stale) {
+        setError('プロジェクトが切り替わったため、この実行結果は破棄しました。');
+        return;
+      }
+      let documents: KotohaDocumentResult[] | undefined;
+      if (toolId === 'kotoha') {
+        documents = await convertKotohaProjectDocuments(workspaceSnapshot().entries, result.selection);
+      }
+      setTrace(result.trace);
+      setRun({
+        toolId,
+        workspaceId: result.trace.workspaceId,
+        revision: result.trace.workspaceRevision,
+        files: result.trace.scope.files,
+        tokens: result.trace.scope.tokens,
+        truncated: result.trace.contextTruncated,
+        diagnostics: result.result?.diagnostics.length ?? 0,
+        ...(documents ? { documents } : {}),
+        outputSummary: result.result ? outputSummaryOf(toolId, result.result as EngineResult<ToolOutput<ToolId>>) : '文書ごとに変換',
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const searchSemantic = async (approved: boolean) => {
+    if (!index || !query.trim()) return;
+    setEmbeddingOpen(false);
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await semanticSearch(index, query, { approved });
+      setSemantic(result);
+      if (result.state === 'unconfigured') {
+        setNotice('Embedding が未設定のため、ローカル検索（シンボル・依存）で代替しました。');
+      } else if (result.state === 'fallback') {
+        setNotice(`Embedding 検索に失敗したため、ローカル検索で代替しました（${result.reason ?? '原因不明'}）。`);
+      } else if (result.state === 'local-only') {
+        setNotice('送信の承認がないため、Embedding は呼び出していません。ローカル検索の結果です。');
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -203,8 +409,14 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
         </div>
 
         <p className="muted">
-          プロジェクトを読み込むと索引（シンボル・依存・循環）を作成します。読み込みはローカルのみで、AI への送信は行いません。
+          ワークスペースで開いているプロジェクトを分析します。読み込み・索引・文脈選択はローカルのみで、AI への送信は行いません。
         </p>
+
+        <div className="badge soft" data-testid="project-workspace" data-revision={workspace.revision}>
+          {workspace.projectId
+            ? `ワークスペース ${workspace.projectId} · revision ${workspace.revision} · 索引 ${workspace.indexRevision}`
+            : 'ワークスペースは未読み込み'}
+        </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBlock: '0.75rem' }}>
           <label className="btn btn-sm">
@@ -386,13 +598,26 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
                 <button type="button" className="btn btn-sm" onClick={() => void previewPlan()} disabled={busy} data-testid="project-plan">
                   ハイブリッド計画
                 </button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => void executeProject()} disabled={busy} data-testid="project-run">
+                  プロジェクト実行
+                </button>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => downloadText(`project-${toolId}.md`, bundle)}
+                  onClick={() => downloadText(`project-${toolId}.md`, preview?.bundle ?? '')}
                   data-testid="project-bundle-download"
                 >
                   バンドルを保存
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setEmbeddingOpen(true)}
+                  disabled={busy || !query.trim()}
+                  data-testid="project-semantic"
+                  title="Embedding 検索は、送信対象を確認して承認したときだけ呼び出します。"
+                >
+                  意味検索
                 </button>
               </div>
               {plan ? (
@@ -403,18 +628,58 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
                   {plan.blocked.length ? ` / ブロック: ${plan.blocked.join(', ')}` : ''}
                 </p>
               ) : null}
+              {embeddingOpen ? (
+                <div className="badge soft" role="alertdialog" aria-label="Embedding 送信の確認" data-testid="project-semantic-consent">
+                  <p>
+                    Embedding エンドポイントへ送信する対象: {selection?.files.length ?? 0} ファイル / 約 {selection?.tokens ?? 0}{' '}
+                    tokens（{selection?.files.map((file) => file.path).join(', ') || '—'}）
+                  </p>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => void searchSemantic(true)} data-testid="project-semantic-approve">
+                    承認して送信
+                  </button>{' '}
+                  <button type="button" className="btn btn-sm" onClick={() => void searchSemantic(false)} data-testid="project-semantic-local">
+                    送信せずローカル検索
+                  </button>
+                </div>
+              ) : null}
+              {semantic ? (
+                <p className="badge soft" data-testid="project-semantic-result" data-state={semantic.state}>
+                  意味検索: {semantic.state} / {semantic.matches.length} 件
+                  {semantic.matches.length ? ` — ${semantic.matches.slice(0, 5).map((match) => `${match.path}(${match.score.toFixed(2)})`).join(', ')}` : ''}
+                  {semantic.cacheKey ? ` · cache ${semantic.cacheKey.slice(0, 8)}` : ''}
+                </p>
+              ) : null}
+              {run ? (
+                <div className="badge soft" data-testid="project-run-summary" data-workspace={run.workspaceId} data-revision={run.revision}>
+                  実行 {run.workspaceId} · revision {run.revision} / {run.files} ファイル / {run.tokens} tokens
+                  {run.truncated ? '（抜粋）' : ''} / 診断 {run.diagnostics} / {run.outputSummary}
+                  {run.documents?.length
+                    ? ` / 文書 ${run.documents.length} 件（${run.documents.map((doc) => `${doc.path}:${doc.direction}${doc.error ? ' 失敗' : ' OK'}`).join(', ')}）`
+                    : ''}
+                </div>
+              ) : null}
               <pre
                 data-testid="project-context-preview"
                 style={{ maxHeight: '24vh', overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.8rem' }}
               >
-                {bundle.slice(0, 6000)}
-                {bundle.length > 6000 ? '\n…（以降は保存したバンドルに含まれます）' : ''}
+                {(preview?.bundle ?? '').slice(0, 6000)}
+                {(preview?.bundle ?? '').length > 6000 ? '\n…（以降は保存したバンドルに含まれます）' : ''}
               </pre>
+              {trace ? (
+                <pre
+                  data-testid="project-trace"
+                  data-workspace={trace.workspaceId}
+                  data-revision={trace.workspaceRevision}
+                  style={{ maxHeight: '24vh', overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '0.8rem' }}
+                >
+                  {renderTrace(trace)}
+                </pre>
+              ) : null}
             </section>
           </>
         ) : (
           <p className="muted" data-testid="project-empty">
-            ファイル・フォルダー・ZIP のいずれかを読み込んでください。
+            ファイル・フォルダー・ZIP のいずれかを読み込むか、ワークスペースでプロジェクトを開いてください。
           </p>
         )}
       </div>

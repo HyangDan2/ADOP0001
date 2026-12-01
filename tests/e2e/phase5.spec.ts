@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergedTableDocx } from '../fixtures/docx-fixtures';
-import { loadKotohaSample, openDrawer, openWorkspaceFile, openWorkspaceFiles } from './shellAccess';
+import { loadKotohaSample, openDrawer, openWorkspaceFile, openWorkspaceFiles, switchTool } from './shellAccess';
 import { openPromptModal } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -92,8 +92,8 @@ test.describe('Phase 5A — stabilization', () => {
     // The input is not dropped or reverted by the failed write.
     await expect(instruction).toHaveValue('常に snake_case を使う。');
     await page.keyboard.press('Escape');
-    await page.getByTestId('tab-yayoi').click();
-    await page.getByTestId('tab-shiori').click();
+    await switchTool(page, 'yayoi');
+    await switchTool(page, 'shiori');
     // The prompt pane is still usable after the failure.
     await openPromptModal(page, 'shiori');
     await expect(page.getByTestId('prompt-instruction')).toBeVisible();

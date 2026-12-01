@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execSync } from 'node:child_process';
-import { toggleTheme } from '../shellAccess';
+import { switchTool, toggleTheme } from '../shellAccess';
 
 const HEAD = execSync('git rev-parse HEAD', { encoding: 'utf8' }).trim();
 
@@ -53,7 +53,7 @@ test('dynamic vendor import resolves under the beta base', async ({ page }) => {
   await expect(page.getByTestId('beta-badge')).toBeVisible();
   expect(mermaid).toEqual([]);
 
-  await page.getByTestId('tab-kozue').click();
+  await switchTool(page, 'kozue');
   await expect(page.getByTestId('kozue-diagram').locator('svg')).toHaveCount(1, { timeout: 30_000 });
   expect(mermaid).toHaveLength(1);
   expect(mermaid[0]).toContain('/ADOP0001/beta/vendor/mermaid.min.js');

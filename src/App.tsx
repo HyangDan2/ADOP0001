@@ -6,6 +6,7 @@ import { PromptModal } from './components/PromptModal';
 import { ShellActionsContext } from './lib/shellActions';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import { SampleProjectModal } from './components/SampleProjectModal';
+import { ModeSelectModal } from './components/ModeSelectModal';
 import { StatusDropdown } from './components/StatusDropdown';
 import { ConnectionSettingsModal } from './components/ConnectionSettingsModal';
 import { TOOLS, toolFromHash, type ToolMeta } from './adapters/registry';
@@ -70,6 +71,7 @@ export default function App() {
   const [projectOpen, setProjectOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(initialDrawer);
   const [sampleOpen, setSampleOpen] = useState(false);
+  const [modeOpen, setModeOpen] = useState(false);
   const [shioriLatestAvailable, setShioriLatestAvailable] = useState(false);
   const [counts, setCounts] = useState<Record<ToolId, number>>(ZERO_COUNTS);
   const [fewShotVersion, setFewShotVersion] = useState(0);
@@ -150,6 +152,7 @@ export default function App() {
         setArtifactWorkspaceOpen(false);
         setProjectOpen(false);
         setSampleOpen(false);
+        setModeOpen(false);
       }
       if (event.key === '?' && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement)) {
         setInfoTab('overview');
@@ -283,21 +286,25 @@ export default function App() {
             <b>HD2Lab 青松館</b>
           </span>
         </a>
-        <nav className="tool-switcher" aria-label="ツール切り替え">
-          {TOOLS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="tool-chip"
-              aria-current={item.id === tool.id}
-              onClick={() => go(item.id)}
-              data-testid={`tab-${item.id}`}
-            >
-              <span className="jp">{item.japanese}</span>
-              <span className="en">{item.label}</span>
-            </button>
-          ))}
-        </nav>
+        {/* WO-UAT-04 §2: one mode button next to the brand replaces the six-chip
+            switcher; choosing a mode opens the six-entry modal. */}
+        <button
+          type="button"
+          className="mode-button"
+          aria-haspopup="dialog"
+          aria-expanded={modeOpen}
+          aria-label={`現在のモード: ${tool.japanese} ${tool.label}。押すとツールを選択できます。`}
+          title="ツール（モード）を選択"
+          onClick={() => setModeOpen(true)}
+          data-testid="mode-button"
+          data-tool={tool.id}
+        >
+          <span className="jp">{tool.japanese}</span>
+          <span className="mode-button-label">{tool.label}</span>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+            <path d="m6 10 6 6 6-6" />
+          </svg>
+        </button>
         <div className="topbar-actions">
           <StatusDropdown onOpenConnection={() => setConnectionOpen(true)} />
           <div className="menu-wrap" ref={menuRef}>
@@ -321,14 +328,6 @@ export default function App() {
             </button>
             {menuOpen ? (
               <div className="menu" role="menu" data-testid="kebab-menu">
-                <div className="menu-group">ツール</div>
-                {TOOLS.map((item) => (
-                  <button key={item.id} type="button" role="menuitem" onClick={() => go(item.id)}>
-                    <span className="menu-jp">{item.japanese}</span>
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-                <div className="menu-sep" />
                 <div className="menu-group">表示</div>
                 <div className="menu-row">
                   <span className="menu-jp">テーマ</span>
@@ -485,6 +484,15 @@ export default function App() {
         <FewShotModal tool={tool} onClose={() => setFewShotOpen(false)} onChanged={refreshCounts} />
       ) : null}
       {connectionOpen ? <ConnectionSettingsModal onClose={() => setConnectionOpen(false)} /> : null}
+      <ModeSelectModal
+        open={modeOpen}
+        current={tool.id}
+        onSelect={(id) => {
+          go(id);
+          setModeOpen(false);
+        }}
+        onClose={() => setModeOpen(false)}
+      />
       <ArtifactWorkspace
         open={artifactWorkspaceOpen}
         onClose={() => setArtifactWorkspaceOpen(false)}
