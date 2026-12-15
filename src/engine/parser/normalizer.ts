@@ -39,6 +39,16 @@ const NODE_BUILTINS = new Set([
   'fs', 'path', 'os', 'http', 'https', 'crypto', 'util', 'events', 'stream', 'url', 'child_process',
 ]);
 
+const C_BUILTINS = new Set([
+  'printf', 'fprintf', 'sprintf', 'snprintf', 'malloc', 'calloc', 'realloc', 'free', 'memcpy',
+  'memset', 'strlen', 'strcmp', 'strcpy', 'fopen', 'fclose', 'fread', 'fwrite', 'assert', 'exit',
+  'std', 'size_t', 'nullptr', 'NULL', 'true', 'false', 'delete', 'new', 'sizeof', 'static_cast',
+  'dynamic_cast', 'reinterpret_cast', 'const_cast', 'move', 'forward', 'make_unique', 'make_shared',
+  'push_back', 'emplace_back', 'begin', 'end', 'cout', 'cerr', 'endl', 'Console', 'String',
+  'Math', 'List', 'Dictionary', 'Exception', 'ArgumentException', 'InvalidOperationException',
+  'Console.WriteLine', 'Convert',
+]);
+
 /** `<` that opens a generic list rather than a comparison. */
 export function isGenericOpen(text: string, index: number): boolean {
   let p = index - 1;
@@ -237,15 +247,39 @@ export function braceColumn(line: string): number {
 
 export function collectCalls(bodyText: string, lang: Lang): string[] {
   const calls = new Set<string>();
-  const re = /([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*\(/g;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(bodyText))) {
-    const name = match[1];
+  const length = bodyText.length;
+  const isStart = (code: number) =>
+    (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+  const isWord = (code: number) => isStart(code) || (code >= 48 && code <= 57);
+  const isSpace = (code: number) => code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+
+  // A hand-written scanner: the regex form backtracked over every position of a
+  // long string literal, which made one 200k-character line take ~70 seconds.
+  for (let i = 0; i < length; i += 1) {
+    if (!isStart(bodyText.charCodeAt(i))) continue;
+    let end = i + 1;
+    while (end < length && isWord(bodyText.charCodeAt(end))) end += 1;
+    let name = bodyText.slice(i, end);
+    let after = end;
+    if (bodyText.charCodeAt(after) === 46 && isStart(bodyText.charCodeAt(after + 1))) {
+      let tailEnd = after + 2;
+      while (tailEnd < length && isWord(bodyText.charCodeAt(tailEnd))) tailEnd += 1;
+      if (bodyText.charCodeAt(tailEnd) !== 46) {
+        name = `${name}.${bodyText.slice(after + 1, tailEnd)}`;
+        after = tailEnd;
+      }
+    }
+    let paren = after;
+    while (paren < length && isSpace(bodyText.charCodeAt(paren))) paren += 1;
+    i = after - 1;
+    if (bodyText.charCodeAt(paren) !== 40) continue;
     const head = name.split('.')[0];
     if (KEYWORDS.has(name) || KEYWORDS.has(head)) continue;
     if (lang === 'python' && PY_BUILTINS.has(name)) continue;
     if (lang === 'java' && JAVA_BUILTINS.has(name)) continue;
     if (lang === 'go' && GO_BUILTINS.has(name)) continue;
+    if ((lang === 'c' || lang === 'cpp' || lang === 'csharp') && C_BUILTINS.has(name)) continue;
+    if ((lang === 'c' || lang === 'cpp' || lang === 'csharp') && C_BUILTINS.has(head)) continue;
     calls.add(name);
   }
   return [...calls];
@@ -320,10 +354,14 @@ export function parseParamList(raw: string, lang: Lang, diagnostics?: SourceDiag
       params.push({ name, type, defaultValue, optional: defaultValue !== undefined || variadic, variadic });
       continue;
     }
-    if (lang === 'java') {
+    if (lang === 'java' || lang === 'c' || lang === 'cpp' || lang === 'csharp') {
+      if (part.trim() === '...') {
+        params.push({ name: '...', optional: true, variadic: true });
+        continue;
+      }
       let cleaned = part.trim();
       cleaned = cleaned.replace(/^(@[\w.$]+(?:\([^)]*\))?\s*)+/, '');
-      cleaned = cleaned.replace(/^final\s+/, '');
+      cleaned = cleaned.replace(/^(?:final|const|volatile|register|in|out|ref|params)\s+/, '');
       let variadic = false;
       const eq = findAssignment(cleaned);
       if (eq >= 0) cleaned = cleaned.slice(0, eq).trim();

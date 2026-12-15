@@ -14,9 +14,11 @@
  * file (the push is refused with `without workflows permission`).
  */
 import { expect, test, type Page } from '@playwright/test';
+import { loadTakaneSample, switchTool } from './shellAccess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { toggleTheme } from './shellAccess';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -87,7 +89,7 @@ test.describe('Phase 4 — final QA gate', () => {
     expect(spec).not.toMatch(CJK);
 
     // Yayoi: the pseudocode.
-    await page.getByTestId('tab-yayoi').click();
+    await switchTool(page, 'yayoi');
     await expect
       .poll(async () => (await page.getByTestId('yayoi-output').innerText()).length, { timeout: 30_000 })
       .toBeGreaterThan(100);
@@ -95,14 +97,14 @@ test.describe('Phase 4 — final QA gate', () => {
     expect(pseudocode).not.toMatch(CJK);
 
     // Kozue: the diagram text (rendered mermaid SVG).
-    await page.getByTestId('tab-kozue').click();
+    await switchTool(page, 'kozue');
     await expect(page.getByTestId('kozue-diagram').locator('svg')).toHaveCount(1, { timeout: 30_000 });
     const diagram = await page.getByTestId('kozue-diagram').innerText();
     expect(diagram.length).toBeGreaterThan(10);
     expect(diagram).not.toMatch(CJK);
 
     // Haruhi: the generated test code, for every framework the UI offers.
-    await page.getByTestId('tab-haruhi').click();
+    await switchTool(page, 'haruhi');
     const frameworks = ['Vitest', 'Jest', 'Pytest', 'JUnit 5', 'Go testing'];
     for (const framework of frameworks) {
       await page.getByTestId('haruhi-framework').selectOption({ label: framework });
@@ -113,8 +115,9 @@ test.describe('Phase 4 — final QA gate', () => {
     }
 
     // Takane: the generated source for each target, from a specification.
-    await page.getByTestId('tab-takane').click();
-    await page.getByTestId('takane-sample-payment-service.spec.md').click();
+    await switchTool(page, 'takane');
+    // WO-UAT-03: the specification sample is a workspace project file.
+    await loadTakaneSample(page);
     await page.getByTestId('takane-tab-code').click();
     const takaneCode = page.getByTestId('takane-output').locator('pre.code-view');
     await expect.poll(async () => (await takaneCode.innerText()).length, { timeout: 30_000 }).toBeGreaterThan(50);
@@ -166,7 +169,7 @@ test.describe('Phase 4 — final QA gate', () => {
       for (const theme of ['dark', 'light'] as const) {
         await page.goto('./#/shiori');
         const current = await page.locator('html').getAttribute('data-theme');
-        if (current !== theme) await page.getByTestId('theme-toggle').click();
+        if (current !== theme) await toggleTheme(page);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         for (const tool of tools) {
           await page.goto(`#/${tool}`);
@@ -181,7 +184,7 @@ test.describe('Phase 4 — final QA gate', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/shiori');
     const theme = await page.locator('html').getAttribute('data-theme');
-    if (theme !== 'dark') await page.getByTestId('theme-toggle').click();
+    if (theme !== 'dark') await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     // Let the swap settle: a capture taken in the same tick as the toggle
     // recorded the mid-transition frame instead of the real palette.
@@ -198,7 +201,7 @@ test.describe('Phase 4 — final QA gate', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('./#/shiori');
     if ((await page.locator('html').getAttribute('data-theme')) !== 'light') {
-      await page.getByTestId('theme-toggle').click();
+      await toggleTheme(page);
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
       await page.waitForTimeout(300);
     }
@@ -216,7 +219,7 @@ test.describe('Phase 4 — final QA gate', () => {
       const read = () => {
         if (document.documentElement.dataset.theme !== 'dark') return;
         for (const element of document.querySelectorAll<HTMLElement>(
-          '.btn:not(.btn-primary):not(.btn-danger), .icon-btn, .chip-btn',
+          '.btn:not(.btn-primary):not(.btn-danger), .icon-btn, .status-chip',
         )) {
           const parts = getComputedStyle(element).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [];
           if (parts.length < 3) continue;
@@ -233,7 +236,7 @@ test.describe('Phase 4 — final QA gate', () => {
       requestAnimationFrame(tick);
     });
 
-    await page.getByTestId('theme-toggle').click();
+    await toggleTheme(page);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.waitForTimeout(500);
 

@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyHint, LineEditor, Segmented, ToolPane, useDropFile } from '../../components/ui';
+import { EmptyHint, LineEditor, Segmented, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
-import { CODE_FILE_ACCEPT } from '../../lib/fileKinds';
-import { useOpenedFile } from '../../lib/fileBus';
-import { readSourceFile, takeFileInput } from '../../lib/fileInput';
+import { SourcePaneActions } from '../../components/SourcePaneActions';
+import { DiagnosticsAction } from '../../components/DiagnosticsAction';
+import { useClearInput, useWorkspaceOpenInput } from '../../lib/fileBus';
+import { useEngineMode } from '../../lib/engineMode';
+import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
 import { downloadBlob } from '../../lib/util';
 import { useToolDraft } from '../../lib/drafts';
 import { errorMessage, useRequestGate } from '../../lib/requestGate';
 import { DraftStateBadge } from '../../components/DraftStateBadge';
-import { EngineDiagnostics } from '../../components/EngineDiagnostics';
 import type { EngineDiagnostic } from '../../adapters/types';
 import { SAMPLE_BY_EXT } from '../samples';
 import { kindLabel, type Direction, type KozueOutput, type UmlKind } from './adapter';
@@ -17,6 +18,10 @@ import { runEngine } from '../../engine/core/runner';
 import { assertArtifactRevision } from '../../lib/artifactRevision';
 import { loadMermaid, type MermaidTheme } from './mermaid';
 import { HybridAssist } from '../../components/HybridAssist';
+import { ARTIFACT_SLOTS, kozueContents } from '../../features/artifacts/tools';
+import { useArtifactCapture } from '../../components/artifacts/useArtifactCapture';
+import { ArtifactSlotStatus } from '../../components/artifacts/ArtifactStatus';
+import { entryByRole, guardCopyText, guardExport } from '../../components/artifacts/ExportGuard';
 
 const KINDS: UmlKind[] = ['sequence', 'class', 'state', 'activity', 'component'];
 
@@ -56,6 +61,8 @@ export function KozueTool() {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [busy, setBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [hybridOpen, setHybridOpen] = useState(false);
+  const mode = useEngineMode();
   const [toast, setToast] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [theme, setTheme] = useState<MermaidTheme>(() =>
@@ -68,6 +75,8 @@ export function KozueTool() {
   // PATCH-006: input/output revisions so a stale result can never be exported.
   const inputRevision = useRef(0);
   const outputRevision = useRef<number | null>(null);
+  /** CP03: only the Mermaid sources are captured; SVG/PNG are rendered exports. */
+  const artifact = useArtifactCapture<'kozue'>(ARTIFACT_SLOTS.kozue);
 
   useEffect(() => {
     if (timer.current) window.clearTimeout(timer.current);
@@ -99,6 +108,12 @@ export function KozueTool() {
           outputRevision.current = revision;
           setDiagnostics(result.diagnostics);
           setElapsed(result.elapsedMs);
+          artifact.remember(result.context);
+          artifact.capture({
+            contents: kozueContents(result.output),
+            inputRevision: revision,
+            isCurrent: () => outputRevision.current === revision && inputRevision.current === revision,
+          });
         })
         .catch((cause) => {
           if (!request.isCurrent()) return;
@@ -185,24 +200,51 @@ export function KozueTool() {
 
   const drop = useDropFile((file) => void loadFile(file));
 
-  useOpenedFile('kozue', (opened) => {
-    // A workspace pick is a newer input than any read still in flight.
-    input.commit();
+  // WO-UAT-03 §6: the workspace opens files now, and the pane's arbiter still
+  // makes typing win over a read that has not landed yet (WO-02).
+  useWorkspaceOpenInput('kozue', input, (opened) => {
     setSource(opened.text);
     setFileName(opened.name);
     showToast(`${opened.path} を開きました`);
   });
 
-  const exportSvg = (base: string) => {
-    assertArtifactRevision(inputRevision.current, outputRevision.current);
-    if (!svg) return;
-    downloadBlob(`${base}-${activeKind}.svg`, svg, 'image/svg+xml;charset=utf-8');
+  // WO-UAT-03 §6: Clear left the header; the app menu still reaches it.
+  useClearInput('kozue', () => setSource(''));
+
+  const binding = {
+    slot: ARTIFACT_SLOTS.kozue,
+    assertCurrent: () => assertArtifactRevision(inputRevision.current, outputRevision.current),
+    liveFingerprint: () => artifact.liveFingerprint(),
   };
 
-  const exportPng = async (base: string) => {
-    assertArtifactRevision(inputRevision.current, outputRevision.current);
+  /** Serialises the live diagram; the guard hashes these bytes at click time. */
+  const serializedSvg = (): string => {
     const element = diagramRef.current?.querySelector('svg');
-    if (!element) return;
+    return element ? new XMLSerializer().serializeToString(element) : svg;
+  };
+
+  const exportSvg = async (base: string) => {
+    binding.assertCurrent();
+    if (!svg) return;
+    await guardExport(
+      binding,
+      [
+        {
+          format: 'svg',
+          fileName: `${base}-${activeKind}.svg`,
+          contentType: 'image/svg+xml',
+          entry: entryByRole('diagram-source', activeKind),
+          payload: () => serializedSvg(),
+          derivation: 'rendered',
+        },
+      ],
+      (bytes, name) => downloadBlob(name, bytes, 'image/svg+xml;charset=utf-8'),
+    );
+  };
+
+  const buildPng = async (): Promise<Uint8Array> => {
+    const element = diagramRef.current?.querySelector('svg');
+    if (!element) throw new Error('図がまだ描画されていません。');
     const clone = element.cloneNode(true) as SVGSVGElement;
     const viewBox = clone.getAttribute('viewBox') ?? '0 0 960 640';
     const [, , vbWidth, vbHeight] = viewBox.split(/\s+/).map(Number);
@@ -232,14 +274,29 @@ export function KozueTool() {
       context.fillRect(0, 0, width, height);
       context.drawImage(image, 0, 0, width, height);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (blob) downloadBlob(`${base}-${activeKind}.png`, blob, 'image/png');
-    } catch (cause) {
-      // The modal reports the failure; swallowing it here would announce a success
-      // for a file that was never written (UI-001).
-      throw cause instanceof Error ? cause : new Error('PNG の書き出しに失敗しました。');
+      if (!blob) throw new Error('PNG の書き出しに失敗しました。');
+      return new Uint8Array(await blob.arrayBuffer());
     } finally {
       URL.revokeObjectURL(url);
     }
+  };
+
+  const exportPng = async (base: string) => {
+    binding.assertCurrent();
+    await guardExport(
+      binding,
+      [
+        {
+          format: 'png',
+          fileName: `${base}-${activeKind}.png`,
+          contentType: 'image/png',
+          entry: entryByRole('diagram-source', activeKind),
+          payload: buildPng,
+          derivation: 'rendered',
+        },
+      ],
+      (bytes, name) => downloadBlob(name, bytes, 'image/png'),
+    );
   };
 
   const detection = output?.detection;
@@ -250,46 +307,13 @@ export function KozueTool() {
 
   return (
     <>
-      <div className="panes">
+      <WorkspacePanes>
         <ToolPane
           title="ソース入力"
           testId="pane-kozue-input"
-          actions={
-            <>
-              <label className="btn btn-sm" data-testid="kozue-open">
-                ファイルを開く
-                <input
-                  type="file"
-                  accept={CODE_FILE_ACCEPT}
-                  style={{ display: 'none' }}
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadFile(file);
-                  }}
-                />
-              </label>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSource('')}>
-                クリア
-              </button>
-            </>
-          }
+          actions={<SourcePaneActions toolId="kozue" />}
           foot={<><span>{fileName}</span><span>{busy ? '解析中…' : `${elapsed} ms`}</span></>}
         >
-          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
-            {SAMPLE_BY_EXT.map((sample) => (
-              <button
-                key={sample.fileName}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSource(sample.code);
-                  setFileName(sample.fileName);
-                }}
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
           <div style={{ position: 'relative', flex: 1, display: 'flex', minHeight: 0 }} {...drop.handlers}>
             <LineEditor value={source} onChange={setSource} ariaLabel="図の対象ソース" />
             <div className={`dropzone ${drop.active ? 'active' : ''}`}>ソースファイルをドロップ</div>
@@ -310,6 +334,21 @@ export function KozueTool() {
                 ]}
                 onChange={setDirection}
               />
+              <DiagnosticsAction diagnostics={diagnostics} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setHybridOpen(true)}
+                disabled={!output || mode === 'local'}
+                data-testid="hybrid-open"
+                data-engine-mode={mode}
+                title={mode === 'local' ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
+              >
+                AI 補完
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={!svg} onClick={() => setExportOpen(true)} data-testid="kozue-export">
+                エクスポート
+              </button>
             </>
           }
           foot={
@@ -332,11 +371,6 @@ export function KozueTool() {
               options={[{ value: 'auto' as const, label: '自動' }, ...KINDS.map((item) => ({ value: item, label: KIND_LABEL_JA[item] }))]}
               onChange={setKind}
             />
-            <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-sm btn-primary" disabled={!svg} onClick={() => setExportOpen(true)} data-testid="kozue-export">
-                エクスポート
-              </button>
-            </span>
           </div>
 
           {detection ? (
@@ -394,15 +428,25 @@ export function KozueTool() {
             </div>
           </div>
         </ToolPane>
-      </div>
+      </WorkspacePanes>
       <HybridAssist
         toolId="kozue"
         source={source}
         sourceName={fileName}
         options={{ kind, direction }}
         localOutput={output}
+        open={hybridOpen}
+        onClose={() => setHybridOpen(false)}
         onApplied={(next, note) => {
           setOutput(next);
+          const revision = inputRevision.current;
+          outputRevision.current = revision;
+          artifact.capture({
+            contents: kozueContents(next),
+            inputRevision: revision,
+            forceAppend: true,
+            isCurrent: () => outputRevision.current === revision && inputRevision.current === revision,
+          });
           showToast(note);
         }}
       />
@@ -410,6 +454,11 @@ export function KozueTool() {
         <span className="dot" /> <span>Mermaid レンダラー</span>
         <span>{Math.round(scale * 100)}% ズーム</span>
         <DraftStateBadge state={draftState} />
+        <ArtifactSlotStatus
+          slot={ARTIFACT_SLOTS.kozue}
+          label="UML"
+          stale={outputRevision.current === null || outputRevision.current !== inputRevision.current}
+        />
         <span
           className={analysisError || renderError ? 'err' : 'ok'}
           data-testid="status-message"
@@ -423,7 +472,6 @@ export function KozueTool() {
                 ? '処理中'
                 : 'エラーなし'}
         </span>
-        <EngineDiagnostics diagnostics={diagnostics} />
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
       {exportOpen && svg ? (
@@ -451,14 +499,30 @@ export function KozueTool() {
               label: '.mmd',
               description: 'Mermaid ソース（テキスト）',
               fileName: (base) => `${base}-${activeKind}.mmd`,
-              run: (base) => {
-                assertArtifactRevision(inputRevision.current, outputRevision.current);
-                downloadBlob(`${base}-${activeKind}.mmd`, mermaidCode, 'text/plain;charset=utf-8');
+              run: async (base) => {
+                binding.assertCurrent();
+                await guardExport(
+                  binding,
+                  [
+                    {
+                      format: 'mmd',
+                      fileName: `${base}-${activeKind}.mmd`,
+                      contentType: 'text/x-mermaid',
+                      entry: entryByRole('diagram-source', activeKind),
+                      payload: () => mermaidCode,
+                    },
+                  ],
+                  (bytes, name) => downloadBlob(name, bytes, 'text/plain;charset=utf-8'),
+                );
               },
-              copy: () => {
-                assertArtifactRevision(inputRevision.current, outputRevision.current);
-                return mermaidCode;
-              },
+              copy: () =>
+                guardCopyText(binding, {
+                  format: 'mmd',
+                  fileName: `${fileName.replace(/\.[^.]+$/, '') || 'diagram'}-${activeKind}.mmd`,
+                  contentType: 'text/x-mermaid',
+                  entry: entryByRole('diagram-source', activeKind),
+                  text: mermaidCode,
+                }),
             },
           ]}
         />

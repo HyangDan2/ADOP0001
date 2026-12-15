@@ -621,7 +621,8 @@ describe('BUG-303 streaming session-secret redaction', () => {
       container = document.createElement('div');
       document.body.appendChild(container);
       root = createRoot(container);
-      act(() => {
+      // WO-UAT-03 §7: the output pane header opens the assist through this prop.
+      await act(async () => {
         root!.render(createElement(HybridAssist<'kotoha'>, {
           toolId: 'kotoha',
           source,
@@ -629,16 +630,12 @@ describe('BUG-303 streaming session-secret redaction', () => {
           options: { action: 'decompose' },
           localOutput,
           onApplied: () => undefined,
+          open: true,
+          onClose: () => undefined,
         }));
-      });
-      const open = container.querySelector<HTMLButtonElement>('[data-testid="hybrid-open"]');
-      expect(open).toBeTruthy();
-      expect(open!.disabled).toBe(false);
-      expect(container.querySelector('[data-testid="hybrid-bar"]')?.getAttribute('data-engine-mode')).toBe('hybrid');
-      await act(async () => {
-        open!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
         await Promise.resolve();
       });
+      expect(container.querySelector('[data-testid="hybrid-modal"]')).toBeTruthy();
 
       const text = container.textContent ?? '';
       expect(text).toContain('送信する範囲');

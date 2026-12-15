@@ -12,6 +12,7 @@ import { NO_PRICE_LABEL, telemetryRows } from '../engine/hybrid/telemetry';
 import type { HybridSession, HybridStatus } from '../engine/hybrid/streamEngine';
 import type { AiProposal } from '../engine/hybrid/mergePolicy';
 import { toolHybridSpec } from '../engine/hybrid/tools';
+import { projectContextFor, projectContextPossible, type ToolProjectContext } from '../features/project/projectContext';
 import { ENGINE_MODE_SHORT, getEngineMode, useEngineMode } from '../lib/engineMode';
 import { assertSameArtifact } from '../lib/artifactRevision';
 import { errorMessage } from '../lib/requestGate';
@@ -44,6 +45,12 @@ interface Props<K extends ToolId> {
   localOutput: ToolOutput<K> | null;
   targetLanguage?: string;
   onApplied(output: ToolOutput<K>, note: string): void;
+  /**
+   * WO-UAT-03 §7: the trigger lives in the output pane header, so the assist
+   * itself is opened by the tool rather than by an always-visible bar.
+   */
+  open?: boolean;
+  onClose?: () => void;
 }
 
 type Phase = 'closed' | 'preview' | 'running' | 'result';
@@ -83,6 +90,8 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
   const appliedRef = useRef<Set<string>>(new Set());
   /** The artifact the preview, running request and its proposals were built from. */
   const baseOutputRef = useRef<ToolOutput<K> | null>(null);
+  /** WO-UAT-04: the project context the preview was built from (null = single file). */
+  const projectContextRef = useRef<ToolProjectContext | null>(null);
   const currentOutputRef = useRef<ToolOutput<K> | null>(props.localOutput);
   currentOutputRef.current = props.localOutput;
   const busy = phase === 'running';
@@ -124,6 +133,7 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
     setPreparing(false);
     setStarting(false);
     setSectionSelection(null);
+    projectContextRef.current = null;
     appliedRef.current = new Set();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.source, props.sourceName, props.toolId, optionsKey]);
@@ -177,6 +187,17 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
     setConsent(false);
     try {
       const settings = connectionSettingsStore.read();
+      // WO/UAT-04: when the editor still holds the workspace file it was opened
+      // from, the request carries the project around it. A changed or edited file
+      // opts out rather than mixing two projects.
+      const projectContext = projectContextPossible(props.toolId)
+        ? await projectContextFor({
+            toolId: props.toolId,
+            source: props.source,
+            sourceName: props.sourceName,
+          })
+        : null;
+      if (revision.current !== requestId || getEngineMode() === 'local') return;
       const next = await planHybridRequest({
         toolId: props.toolId,
         source: props.source,
@@ -189,8 +210,22 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
         secrets: sessionApiKey.get() ? [sessionApiKey.get()!] : [],
         credentialRevision: sessionApiKey.revision(),
         sectionSelection: selection ?? undefined,
+        ...(projectContext
+          ? {
+              projectContext: {
+                workspaceId: projectContext.workspaceId,
+                workspaceRevision: projectContext.workspaceRevision,
+                indexRevision: projectContext.indexRevision,
+                focusPath: projectContext.focusPath,
+                bundle: projectContext.bundle,
+                facts: projectContext.facts,
+                trace: projectContext.trace,
+              },
+            }
+          : {}),
       });
       if (revision.current !== requestId || getEngineMode() === 'local') return;
+      projectContextRef.current = projectContext;
       setSectionSelection(selection);
       setPlan(next);
     } catch (cause) {
@@ -215,7 +250,37 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
     setPreparing(false);
     setStarting(false);
     setError(null);
+    props.onClose?.();
   };
+
+  /**
+   * WO-UAT-03 §7: the output pane header owns the trigger. The props flip is the
+   * only thing that starts a preview, and a tool that closes the trigger closes
+   * any open phase with it, so the two can never disagree.
+   */
+  useEffect(() => {
+    if (props.open) {
+      if (phase === 'closed' && !preparing && !error && props.localOutput && !localOnly) void open();
+      return;
+    }
+    if (phase !== 'closed') close();
+    // `open` is stable per render pass; the phase guard is what keeps this from looping.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.open, localOnly]);
+
+  // Escape closes the modal like every other dialog in the app. The app's own
+  // handler does not know about this phase machine, so it is handled here.
+  useEffect(() => {
+    if (phase === 'closed') return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
 
   const start = async () => {
     const approvedOutput = baseOutputRef.current;
@@ -244,14 +309,43 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
       }
       const apiKey = sessionApiKey.get();
       const credentialRevision = sessionApiKey.revision();
+      // WO-UAT-04: the project and its index must still be the ones the preview
+      // was built from; a switch or a re-index invalidates the approval.
+      const scheduledProject = projectContextRef.current;
+      let fingerprintSource = props.source;
+      let fingerprintName = props.sourceName;
+      if (scheduledProject) {
+        const currentProject = await projectContextFor({
+          toolId: props.toolId,
+          source: props.source,
+          sourceName: props.sourceName,
+        });
+        if (!isCurrent()) return;
+        if (
+          !currentProject ||
+          currentProject.workspaceId !== scheduledProject.workspaceId ||
+          currentProject.workspaceRevision !== scheduledProject.workspaceRevision ||
+          currentProject.indexRevision !== scheduledProject.indexRevision ||
+          currentProject.bundle !== scheduledProject.bundle
+        ) {
+          setError('プロジェクトまたは索引が事前確認のあとに変更されました。もう一度「事前確認を開く」からやり直してください。');
+          setPhase('closed');
+          setPlan(null);
+          return;
+        }
+        // The approval covered the project bundle, so the identity is recomputed
+        // from the same bundle — not from the one file in the editor.
+        fingerprintSource = currentProject.bundle;
+        fingerprintName = `project:${currentProject.workspaceId}`;
+      }
       const revalidateLiveState = () =>
         settingsFingerprint(connectionSettingsStore.read()) === plan.settingsFingerprint &&
         sessionApiKey.get() === apiKey &&
         sessionApiKey.revision() === credentialRevision;
       const fingerprint = await inputsFingerprintFor({
         toolId: props.toolId,
-        source: props.source,
-        sourceName: props.sourceName,
+        source: fingerprintSource,
+        sourceName: fingerprintName,
         targetLanguage: props.targetLanguage ?? spec.targetLanguage,
         settings: current,
         secrets: apiKey ? [apiKey] : [],
@@ -292,6 +386,9 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
         credentialRevision,
         revalidateLiveState,
         plan,
+        ...(scheduledProject
+          ? { approvalSource: { source: fingerprintSource, sourceName: fingerprintName } }
+          : {}),
         engineMode: getEngineMode(),
         lifecycleRegistry: sharedLifecycleRegistry,
         lifecycleScope: props.toolId,
@@ -377,33 +474,6 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
 
   return (
     <>
-      <div className="hybrid-bar" data-testid="hybrid-bar" data-engine-mode={mode}>
-        <div className="hybrid-bar-text">
-          <b>AI 補完</b>
-          <span data-testid="hybrid-mode-label">
-            {localOnly
-              ? 'Mode A · ローカル解析（完全オフライン）: 外部へは何も送信しません。'
-              : 'Mode B · AI ハイブリッド解析: ローカル解析の事実を保ったまま、根拠つきの補完提案だけを受け取ります。'}
-          </span>
-          <span>
-            {localOnly
-              ? 'AI 補完を使うには、上部の解析モードを「B ハイブリッド」に切り替えてください。'
-              : props.localOutput
-                ? '送信は毎回確認します。ローカル結果は変更されません。'
-                : 'ローカル解析が終わると使えます。'}
-          </span>
-        </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={() => void open()}
-          disabled={!props.localOutput || busy || localOnly}
-          data-testid="hybrid-open"
-          title={localOnly ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
-        >
-          {localOnly ? 'モードA（送信なし）' : '事前確認を開く'}
-        </button>
-      </div>
       {phase === 'closed' && error ? (
         <p className="hybrid-note err" role="status" data-testid="hybrid-bar-error">
           {error}
@@ -487,6 +557,23 @@ export function HybridAssist<K extends ToolId>(props: Props<K>) {
                       </dd>
                     </div>
                   </dl>
+
+                  {plan.projectTrace ? (
+                    <div className="hybrid-scope" data-testid="hybrid-project-context">
+                      <p className="hybrid-note">
+                        プロジェクト文脈: {plan.projectTrace.workspaceId} · revision {plan.projectTrace.workspaceRevision} ·{' '}
+                        {plan.projectTrace.scope.files} ファイル / {formatCount(plan.projectTrace.scope.tokens)} tokens
+                        {plan.projectTrace.contextTruncated ? '（一部抜粋）' : ''}
+                      </p>
+                      <p className="hybrid-note" data-testid="hybrid-project-files">
+                        焦点 {plan.projectTrace.focusPath ?? '—'} · 参照{' '}
+                        {plan.projectTrace.files.map((file) => `${file.path}(${file.reason})`).join(', ') || '—'}
+                        {plan.projectTrace.excluded.length
+                          ? ` · 除外 ${plan.projectTrace.excluded.map((entry) => entry.path).join(', ')}`
+                          : ''}
+                      </p>
+                    </div>
+                  ) : null}
 
                   {sourceSections.length > 1 ? (
                     <div className="hybrid-scope" data-testid="hybrid-sections">

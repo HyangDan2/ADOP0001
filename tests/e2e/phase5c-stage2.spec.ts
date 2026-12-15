@@ -10,6 +10,7 @@
  * The endpoint is answered by Playwright, so no test opens a network connection.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { setEngineMode } from './shellAccess';
 
 const ENDPOINT = 'https://api.example.invalid/v1/chat/completions';
 
@@ -49,7 +50,7 @@ async function configureConnection(page: Page) {
   await page.getByTestId('connection-close').click();
   // Stage 3 (WO-11): the AI bar only works in Mode B, which is an explicit
   // choice per tab. These tests exercise that path.
-  await page.getByTestId('engine-mode-b').click();
+  await setEngineMode(page, 'b');
   await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
 }
 

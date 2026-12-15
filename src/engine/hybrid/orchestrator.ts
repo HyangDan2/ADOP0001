@@ -115,6 +115,13 @@ export interface HybridPassInput<K extends ToolId> {
   onStatus?: (status: HybridStatus) => void;
   onSession?: (session: HybridSession) => void;
   onDelta?: (chunk: string, total: string) => void;
+  /**
+   * WO-UAT-04: the bytes the approval hashed, when they are not `source` itself
+   * (a project request carries the selected project bundle as its source while
+   * the pane still holds one file). Identity checks use these; the prompt and
+   * the artifact path are unchanged.
+   */
+  approvalSource?: { source: string; sourceName: string };
   /** Test seam; defaults to the shared engine runner (which also caches). */
   runLocal?: (args: {
     toolId: K;
@@ -319,8 +326,8 @@ async function runHybridPassCore<K extends ToolId>(input: HybridPassInput<K>): P
     const capabilities = input.provider?.capabilitiesFor?.(input.settings.model) ?? candidate.identityInput.capabilities;
     const fingerprint = await inputsFingerprintFor({
       toolId: input.toolId,
-      source: input.source,
-      sourceName: input.sourceName,
+      source: input.approvalSource?.source ?? input.source,
+      sourceName: input.approvalSource?.sourceName ?? input.sourceName,
       targetLanguage: input.targetLanguage ?? candidate.identityInput.targetLanguage ?? spec.targetLanguage,
       settings: input.settings,
       secrets: input.apiKey ? [input.apiKey] : [],

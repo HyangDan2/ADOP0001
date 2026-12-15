@@ -13,7 +13,9 @@
  * connection is made.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { setEngineMode, showOutputPane } from './shellAccess';
 import http from 'node:http';
+import { PREVIEW_ORIGIN } from './previewOrigin';
 
 const PORT = 43127;
 const BASE_URL = `http://127.0.0.1:${PORT}/v1`;
@@ -52,7 +54,7 @@ function sseBody(answer: string): string {
 test.beforeAll(async () => {
   server = http.createServer((request, response) => {
     const cors = {
-      'access-control-allow-origin': 'http://127.0.0.1:4173',
+      'access-control-allow-origin': PREVIEW_ORIGIN,
       'access-control-allow-methods': 'POST, OPTIONS',
       'access-control-allow-headers': 'authorization, content-type, accept',
       'access-control-max-age': '600',
@@ -92,7 +94,7 @@ test.afterAll(async () => {
 });
 
 async function switchToHybrid(page: Page) {
-  await page.getByTestId('engine-mode-b').click();
+  await setEngineMode(page, 'b');
   await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
 }
 
@@ -158,10 +160,14 @@ test.describe('Phase 5C.1 — correction gate', () => {
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('./#/shiori');
+      // WO-UAT-01 §2: below the desktop breakpoint one pane is shown at a time,
+      // so the output is revealed through its tab before it is checked.
+      await showOutputPane(page, width);
       await expect(page.getByTestId('shiori-preview')).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `overflow at ${width}px`).toBeLessThanOrEqual(1);
-      await expect(page.getByTestId('hybrid-bar')).toBeVisible();
+      // WO-UAT-03 §7: the AI supplement lives in the output-header actions.
+      await expect(page.getByTestId('hybrid-open')).toBeAttached();
     }
   });
 });

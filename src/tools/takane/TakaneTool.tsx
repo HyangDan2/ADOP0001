@@ -1,28 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EmptyHint, LineEditor, Segmented, ToolPane, useDropFile } from '../../components/ui';
+import { EmptyHint, LineEditor, Segmented, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
-import { SPEC_FILE_ACCEPT } from '../../lib/fileKinds';
-import { useOpenedFile } from '../../lib/fileBus';
-import { readSourceFile, takeFileInput } from '../../lib/fileInput';
+import { SourcePaneActions } from '../../components/SourcePaneActions';
+import { DiagnosticsAction } from '../../components/DiagnosticsAction';
+import { useEngineMode } from '../../lib/engineMode';
+import { useClearInput, useOpenedFile } from '../../lib/fileBus';
+import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
 import { downloadBlob } from '../../lib/util';
 import { useToolDraft } from '../../lib/drafts';
 import { useRequestGate } from '../../lib/requestGate';
 import { DraftStateBadge } from '../../components/DraftStateBadge';
-import { EngineDiagnostics } from '../../components/EngineDiagnostics';
 import type { EngineDiagnostic } from '../../adapters/types';
 import {
   LANGUAGE_EXTENSION,
   LANGUAGE_LABEL,
-  buildTakane,
   type TakaneLanguage,
   type TakaneOutput,
 } from './adapter';
 import { TAKANE_SAMPLES } from './samples';
 import { runEngine } from '../../engine/core/runner';
+import type { ExecutionContext } from '../../engine/core/contracts';
 import { assertArtifactRevision } from '../../lib/artifactRevision';
 import { HybridAssist } from '../../components/HybridAssist';
-const SHIORI_KEY = 'adop0001.shiori.latest';
+import {
+  ARTIFACT_SLOTS,
+  takaneContents,
+  takaneValidationContext,
+} from '../../features/artifacts/tools';
+import { contentTypeForTakaneLanguage, type TakaneLanguage as ArtifactTakaneLanguage } from '../../engine/artifacts/contentTypes';
+import { useArtifactCapture } from '../../components/artifacts/useArtifactCapture';
+import { ArtifactSlotStatus } from '../../components/artifacts/ArtifactStatus';
+import {
+  STALE_INPUT_MESSAGE,
+  entryByRole,
+  guardCopyText,
+  guardExport,
+} from '../../components/artifacts/ExportGuard';
+import {
+  artifactCapture,
+  composeCaptureFingerprint,
+  getArtifactSlotSnapshot,
+} from '../../lib/artifacts/capture';
 
 const LANGUAGES: { value: TakaneLanguage; label: string }[] = [
   { value: 'python', label: 'Python' },
@@ -43,23 +62,6 @@ function takaneHeaderName(language: TakaneLanguage, base: string): string | null
   if (language === 'cpp') return `${base}.hpp`;
   if (language === 'mcu') return `${base}_mcu.h`;
   return null;
-}
-
-interface ShioriRecord {
-  markdown: string;
-  fileName: string;
-  savedAt: string;
-}
-
-function readShioriRecord(): ShioriRecord | null {
-  try {
-    const raw = localStorage.getItem(SHIORI_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as ShioriRecord;
-    return typeof parsed.markdown === 'string' && parsed.markdown.trim() ? parsed : null;
-  } catch {
-    return null;
-  }
 }
 
 export function TakaneTool() {
@@ -86,13 +88,18 @@ export function TakaneTool() {
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostic[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
-  const [hasShiori, setHasShiori] = useState(() => Boolean(readShioriRecord()));
+  const [hybridOpen, setHybridOpen] = useState(false);
+  const mode = useEngineMode();
   const [exportOpen, setExportOpen] = useState(false);
   const timer = useRef<number | null>(null);
   const gate = useRequestGate();
   // PATCH-006: input/output revisions so a stale result can never be exported.
   const inputRevision = useRef(0);
   const outputRevision = useRef<number | null>(null);
+  /** CP03: generated files are the artifact; language selects validators. */
+  const artifact = useArtifactCapture<'takane'>(ARTIFACT_SLOTS.takane);
+  /** G1-BL-09: the context of the run whose output is on screen. */
+  const engineContext = useRef<ExecutionContext<'takane'> | null>(null);
 
   useEffect(() => {
     if (timer.current) window.clearTimeout(timer.current);
@@ -124,6 +131,14 @@ export function TakaneTool() {
           outputRevision.current = revision;
           setDiagnostics(result.diagnostics);
           setElapsed(result.elapsedMs);
+          engineContext.current = result.context;
+          artifact.remember(result.context);
+          artifact.capture({
+            contents: takaneContents(result.output),
+            validationContext: takaneValidationContext(language),
+            inputRevision: revision,
+            isCurrent: () => outputRevision.current === revision && inputRevision.current === revision,
+          });
         })
         .catch((cause) => {
           if (!request.isCurrent()) return;
@@ -173,18 +188,8 @@ export function TakaneTool() {
     showToast(`${opened.path} を開きました`);
   });
 
-  const loadShiori = () => {
-    const record = readShioriRecord();
-    if (!record) {
-      setHasShiori(false);
-      showToast('枝織の出力がまだありません。枝織で仕様書を生成してください。');
-      return;
-    }
-    setSource(record.markdown);
-    setFileName(record.fileName.replace(/\.[^.]+$/, '') + '.spec.md');
-    setHasShiori(true);
-    showToast('枝織の最新仕様書を読み込みました');
-  };
+  // WO-UAT-03 §6: Clear left the header; the app menu still reaches it.
+  useClearInput('takane', () => setSource(''));
 
   const baseName = fileName.replace(/(\.spec)?\.md$/i, '').replace(/\.[^.]+$/, '') || 'module';
 
@@ -197,12 +202,85 @@ export function TakaneTool() {
       ? takaneHeaderName(target, base) ?? takaneFileName(target, base)
       : takaneFileName(target, base);
 
-  /** Downloads one artifact of the freshly generated scaffold. */
-  const download = (target: TakaneLanguage, base: string, role: 'header' | 'implementation') => {
-    assertArtifactRevision(inputRevision.current, outputRevision.current);
-    const built = buildTakane(fileName, source, target);
-    const file = built.files.find((item) => item.role === role) ?? built.files[built.files.length - 1];
-    downloadBlob(artifactName(target, base, role), file.code, 'text/plain;charset=utf-8');
+  const binding = {
+    slot: ARTIFACT_SLOTS.takane,
+    assertCurrent: () => assertArtifactRevision(inputRevision.current, outputRevision.current),
+    liveFingerprint: () => artifact.liveFingerprint(),
+  };
+
+  const formatIdFor = (target: TakaneLanguage, role: 'header' | 'implementation'): string => {
+    if (target === 'python') return 'python';
+    if (target === 'c') return role === 'header' ? 'c-header' : 'c';
+    if (target === 'cpp') return role === 'header' ? 'cpp-header' : 'cpp';
+    return role === 'header' ? 'mcu-header' : 'mcu';
+  };
+
+  /**
+   * G1-BL-09: every export is authorized by its own captured revision. The
+   * pane output is reused without another run; another language is regenerated
+   * from the current input and captured before the guard runs, so no supported
+   * language falls back to an unguarded write.
+   */
+  const captureTarget = async (target: TakaneLanguage) => {
+    const revision = inputRevision.current;
+    let targetOutput: TakaneOutput;
+    let targetContext: ExecutionContext<'takane'>;
+    if (output && target === output.language && engineContext.current) {
+      targetOutput = output;
+      targetContext = engineContext.current;
+    } else {
+      const result = await runEngine('takane', {
+        sourceName: fileName,
+        source,
+        options: { language: target },
+        mode: 'local-static',
+      });
+      targetOutput = result.output;
+      targetContext = result.context;
+    }
+    const captured = await artifactCapture().capture({
+      slot: ARTIFACT_SLOTS.takane,
+      context: targetContext,
+      contents: takaneContents(targetOutput),
+      validationContext: takaneValidationContext(target),
+      inputRevision: revision,
+      isCurrent: () => inputRevision.current === revision,
+    });
+    if (captured.status === 'superseded' || !captured.revision) {
+      throw new Error(STALE_INPUT_MESSAGE);
+    }
+    return {
+      output: targetOutput,
+      binding: {
+        slot: ARTIFACT_SLOTS.takane,
+        assertCurrent: binding.assertCurrent,
+        liveFingerprint: () => composeCaptureFingerprint({ context: targetContext }),
+      },
+      snapshot: getArtifactSlotSnapshot(ARTIFACT_SLOTS.takane),
+    };
+  };
+
+  const download = async (target: TakaneLanguage, base: string, role: 'header' | 'implementation') => {
+    binding.assertCurrent();
+    const resolved = await captureTarget(target);
+    const file =
+      resolved.output.files.find((item) => item.role === role) ??
+      resolved.output.files[resolved.output.files.length - 1];
+    const fileNameFor = artifactName(target, base, role);
+    await guardExport(
+      resolved.binding,
+      [
+        {
+          format: formatIdFor(target, role),
+          fileName: fileNameFor,
+          contentType: contentTypeForTakaneLanguage(target as ArtifactTakaneLanguage),
+          entry: entryByRole(role),
+          payload: () => file.code,
+        },
+      ],
+      (bytes, name) => downloadBlob(name, bytes, 'text/plain;charset=utf-8'),
+      resolved.snapshot ? { snapshot: resolved.snapshot } : undefined,
+    );
   };
 
   const stats = useMemo(
@@ -230,67 +308,23 @@ export function TakaneTool() {
 
   return (
     <>
-      <div className="panes">
+      <WorkspacePanes>
         <ToolPane
           title="仕様書"
           testId="pane-takane-spec"
-          actions={
-            <>
-              <label className="btn btn-sm" data-testid="takane-open">
-                ファイルを開く
-                <input
-                  type="file"
-                  accept={SPEC_FILE_ACCEPT}
-                  style={{ display: 'none' }}
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadFile(file);
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={loadShiori}
-                data-testid="takane-load-shiori"
-                title="枝織が最後に生成した仕様書をこの欄に読み込みます"
-              >
-                枝織の出力を読み込む
-              </button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSource('')}>
-                クリア
-              </button>
-            </>
-          }
+          actions={<SourcePaneActions toolId="takane" />}
           foot={
             <>
               <span>{fileName}</span>
               <span>{source.split('\n').length} 行</span>
-              <span>{hasShiori ? '枝織の出力あり' : '枝織の出力なし'}</span>
             </>
           }
         >
-          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
-            {TAKANE_SAMPLES.map((sample) => (
-              <button
-                key={sample.fileName}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSource(sample.markdown);
-                  setFileName(sample.fileName);
-                }}
-                data-testid={`takane-sample-${sample.fileName}`}
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
           <div style={{ position: 'relative', flex: 1, display: 'flex', minHeight: 0 }} {...drop.handlers}>
             <LineEditor
               value={source}
               onChange={setSource}
-              placeholder="ここに Markdown 仕様書を貼り付けてください。見出し・表・箇条書き・コードブロックを読み取ります。"
+              placeholder="ここに Markdown 仕様書を貼り付けるか、ワークスペースから仕様書を開いてください。見出し・表・箇条書き・コードブロックを読み取ります。"
               ariaLabel="Markdown 仕様書"
             />
             <div className={`dropzone ${drop.active ? 'active' : ''}`}>仕様書ファイルをドロップ</div>
@@ -301,7 +335,24 @@ export function TakaneTool() {
           title="生成コード"
           testId="pane-takane-code"
           actions={
-            <Segmented ariaLabel="生成する言語" value={language} options={LANGUAGES} onChange={setLanguage} />
+            <>
+              <Segmented ariaLabel="生成する言語" value={language} options={LANGUAGES} onChange={setLanguage} />
+              <DiagnosticsAction diagnostics={diagnostics} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setHybridOpen(true)}
+                disabled={!output || mode === 'local'}
+                data-testid="hybrid-open"
+                data-engine-mode={mode}
+                title={mode === 'local' ? 'モードA（ローカル解析）では AI 補完を行いません。' : undefined}
+              >
+                AI 補完
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="takane-export">
+                エクスポート
+              </button>
+            </>
           }
           foot={
             <>
@@ -336,11 +387,6 @@ export function TakaneTool() {
                 コード
               </button>
             </div>
-            <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="takane-export">
-                エクスポート
-              </button>
-            </span>
           </div>
 
           <div className="scroll" data-testid="takane-output">
@@ -443,7 +489,7 @@ export function TakaneTool() {
             ) : null}
           </div>
         </ToolPane>
-      </div>
+      </WorkspacePanes>
       <HybridAssist
         toolId="takane"
         source={source}
@@ -451,8 +497,19 @@ export function TakaneTool() {
         options={{ language }}
         localOutput={output}
         targetLanguage={language}
+        open={hybridOpen}
+        onClose={() => setHybridOpen(false)}
         onApplied={(next, note) => {
           setOutput(next);
+          const revision = inputRevision.current;
+          outputRevision.current = revision;
+          artifact.capture({
+            contents: takaneContents(next),
+            validationContext: takaneValidationContext(language),
+            inputRevision: revision,
+            forceAppend: true,
+            isCurrent: () => outputRevision.current === revision && inputRevision.current === revision,
+          });
           showToast(note);
         }}
       />
@@ -460,10 +517,14 @@ export function TakaneTool() {
         <span className="dot" /> <span>ローカル静的解析</span>
         <span>{busy ? '処理中' : '待機中'}</span>
         <DraftStateBadge state={draftState} />
+        <ArtifactSlotStatus
+          slot={ARTIFACT_SLOTS.takane}
+          label="コード"
+          stale={outputRevision.current === null || outputRevision.current !== inputRevision.current}
+        />
         <span className={error ? 'err' : 'ok'} data-testid="status-message" data-state={error ? 'error' : busy ? 'busy' : 'ok'}>
           {error ? `エラー: ${error}` : busy ? '処理中' : 'エラーなし'}
         </span>
-        <EngineDiagnostics diagnostics={diagnostics} />
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
       {exportOpen && output ? (
@@ -479,9 +540,17 @@ export function TakaneTool() {
               description: 'Python スキャフォールド（dataclass・型ヒント・docstring）',
               fileName: (base) => takaneFileName('python', base),
               run: (base) => download('python', base, 'implementation'),
-              copy: () => {
-                assertArtifactRevision(inputRevision.current, outputRevision.current);
-                return output.code;
+              copy: async () => {
+                binding.assertCurrent();
+                const resolved = await captureTarget('python');
+                return guardCopyText(resolved.binding, {
+                  format: 'python',
+                  fileName: takaneFileName('python', fileName.replace(/(\.spec)?\.md$/i, '').replace(/\.[^.]+$/, '') || 'module'),
+                  contentType: 'text/x-python',
+                  entry: entryByRole('implementation'),
+                  text: resolved.output.code,
+                  snapshot: resolved.snapshot,
+                });
               },
             },
             {
@@ -531,13 +600,21 @@ export function TakaneTool() {
               label: 'すべて',
               description: 'いま選んでいる言語のファイルをすべて書き出す',
               fileName: (base) => takaneFileName(language, base),
-              run: (base) => {
-                assertArtifactRevision(inputRevision.current, outputRevision.current);
-                const target = language;
-                const built = buildTakane(fileName, source, target);
-                for (const file of built.files) {
-                  downloadBlob(artifactName(target, base, file.role), file.code, 'text/plain;charset=utf-8');
-                }
+              run: async (base) => {
+                binding.assertCurrent();
+                const resolved = await captureTarget(language);
+                await guardExport(
+                  resolved.binding,
+                  resolved.output.files.map((file) => ({
+                    format: 'all',
+                    fileName: artifactName(language, base, file.role),
+                    contentType: contentTypeForTakaneLanguage(language as ArtifactTakaneLanguage),
+                    entry: entryByRole(file.role),
+                    payload: () => file.code,
+                  })),
+                  (bytes, name) => downloadBlob(name, bytes, 'text/plain;charset=utf-8'),
+                  resolved.snapshot ? { snapshot: resolved.snapshot } : undefined,
+                );
               },
             },
           ]}

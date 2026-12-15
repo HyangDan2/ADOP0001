@@ -79,12 +79,25 @@ const CODE_TOOLS: ToolId[] = ['shiori', 'yayoi', 'kozue', 'haruhi'];
 
 /**
  * Which tool should receive a file opened from the workspace rail.
- * Markdown and text go to 貴音 (specifications), `.docx` to 琴葉, code to the
- * active code tool (枝織 when the active tool is not a code tool).
+ * Markdown and text go to 貴音 (specifications) — except while 琴葉 is open, where
+ * a Markdown body is a document input (WO-UAT-03 §5: Markdown → DOCX) — `.docx`
+ * and `.kotoha.json` always go to 琴葉, code to the active code tool (枝織 when
+ * the active tool is not a code tool).
  */
 export function targetToolForFile(fileName: string, activeToolId: ToolId): ToolId {
   if (isDocxFile(fileName)) return 'kotoha';
+  if (activeToolId === 'kotoha' && (isSpecFile(fileName) || extensionOf(fileName) === 'json')) return 'kotoha';
   if (isSpecFile(fileName)) return 'takane';
   if (isCodeFile(fileName)) return CODE_TOOLS.includes(activeToolId) ? activeToolId : 'shiori';
   return activeToolId;
+}
+
+/**
+ * Moves a file name to another language by swapping its extension only.
+ * WO-UAT-03 §3: this is the workspace file property, not a rewrite of the file.
+ */
+export function swapExtension(fileName: string, extension: string): string {
+  const current = extensionOf(fileName);
+  const stem = current ? fileName.slice(0, fileName.length - current.length - 1) : fileName;
+  return `${stem.trim() || 'source'}.${extension}`;
 }

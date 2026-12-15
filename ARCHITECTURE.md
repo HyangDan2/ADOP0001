@@ -998,3 +998,28 @@ may only fill holes an example can justify.
 - Pages source is **GitHub Actions**; every push to `main` redeploys.
 - Mermaid is served from `public/vendor/mermaid.min.js`, which Vite copies to `dist/vendor/` and the
   app loads with `import.meta.env.BASE_URL` so the sub-path deployment resolves correctly.
+
+### 3.5 WO-UAT-03: the workspace-centric shell
+
+The three-column studio above is historical. The current shell is:
+
+```text
+topbar: [☰ workspace] brand ツール切り替え … [status] [⋮]
+main.workspace
+  └ panes (input | divider | output)   ← never resized by the drawer
+overlay (fixed, below the topbar):
+  workspace drawer  → explorer · filter · file properties · 例 · 成果物 · 解析 · 枝織の仕様書
+  sample project modal (tool → project type → language → project)
+```
+
+- `src/components/WorkspacePanel.tsx` reads the open project from `src/lib/workspaceStore.ts`; the
+  store is what lets `src/lib/sampleLoader.ts` (sample projects) and the folder picker fill the same
+  tree. Opening a file publishes on `fileBus` and dismisses the overlay.
+- Every sample is a project in `src/lib/sampleProjects.ts`; the loader runs the folder import
+  pipeline (`projectFilesFromTexts`) and `buildProjectIndex`, then stores the index under
+  `sample:<id>` so the operator's own project index is never overwritten.
+- Pane headers: the source pane carries only `プロンプト`; the output pane carries the tool's output
+  settings plus `診断` (`DiagnosticsAction`), `AI 補完` (`HybridAssist` opened through its `open` prop)
+  and `エクスポート`.
+- WO-02's "newest input wins" rule is enforced for workspace opens by `useWorkspaceOpenInput`, which
+  numbers the open in the pane's own input arbiter.

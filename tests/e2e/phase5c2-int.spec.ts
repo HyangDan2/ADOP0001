@@ -9,6 +9,7 @@
  * The endpoint is answered by Playwright; no test opens a network connection.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { dispatchEngineMode, loadKotohaSample, setEngineMode } from './shellAccess';
 
 const ENDPOINT = 'https://api.example.invalid/v1/chat/completions';
 const ENVELOPE = { version: 1, summary: 'ok', proposals: [], notes: [] };
@@ -21,27 +22,33 @@ function sseBody(answer: string): string {
   return frames.join('');
 }
 
-async function configure(page: Page, options: { redaction?: string } = {}) {
+async function configure(page: Page) {
   await page.getByTestId('kebab-button').click();
   await page.getByTestId('connection-settings').click();
   await page.getByTestId('connection-base-url').fill('https://api.example.invalid/v1');
   await page.getByTestId('connection-model').fill('gpt-test');
   await page.getByTestId('connection-api-key').fill('sk-test-0123456789abcdef');
-  if (options.redaction) {
-    await page.getByTestId('connection-redaction-policy').fill(options.redaction);
-  }
   await page.getByTestId('connection-save').click();
   await expect(page.getByTestId('connection-save-state')).toContainText('保存しました');
   await page.getByTestId('connection-close').click();
-  await page.getByTestId('engine-mode-b').click();
+  await setEngineMode(page, 'b');
   await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
 }
 
 test.describe('Phase 5C.2 — runtime integration', () => {
   test('the preview names the body parameters and sends the operator redaction', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    // WO-UAT-04 §3 removed the redaction-policy editor. The boundary itself is
+    // unchanged, so the policy is seeded the way an older build would have left
+    // it — the request must still redact it.
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        'adop0001.hybrid.redaction.v1',
+        JSON.stringify({ customPatterns: [{ id: 'emp', pattern: 'EMP-\\d{6}' }], disabled: [] }),
+      );
+    });
     await page.goto('#/shiori');
-    await configure(page, { redaction: 'emp=EMP-\\d{6}' });
+    await configure(page);
     await page.getByTestId('source-editor').fill(
       ['export function charge(amount: number) {', '  // employee EMP-123456 approved this', '  return amount > 0;', '}', ''].join('\n'),
     );
@@ -75,8 +82,11 @@ test.describe('Phase 5C.2 — runtime integration', () => {
   test('a Kotoha send scope leaves the unticked section out of the payload', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('#/kotoha');
-    await page.getByTestId('kotoha-sample').click();
-    await expect(page.getByTestId('kotoha-download')).toBeVisible({ timeout: 30_000 });
+    await loadKotohaSample(page);
+    // Reading a .docx decomposes it; the document (and its bundle) is what the
+    // send scope is built from, so the pane has to have adopted it.
+    await expect(page.getByTestId('source-editor')).toHaveValue(/Kotoha Round-Trip Sample/, { timeout: 30_000 });
+    await expect(page.getByTestId('kotoha-storage')).toContainText('保存', { timeout: 20_000 });
     await configure(page);
     await page.getByRole('tab', { name: 'MD プレビュー' }).click();
     await expect(page.getByTestId('kotoha-markdown')).toContainText('Kotoha Round-Trip Sample');
@@ -121,9 +131,9 @@ test.describe('Phase 5C.2 — runtime integration', () => {
     await page.getByTestId('hybrid-send').click();
     await expect(page.getByTestId('hybrid-run')).toBeVisible();
 
-    // The mode switch lives behind the modal backdrop; dispatch the click the user
-    // would make on the engine mode control.
-    await page.getByTestId('engine-mode-a').dispatchEvent('click');
+    // The mode switch lives behind the modal backdrop; dispatch the clicks the
+    // user would make on the engine mode control once the panel is closed.
+    await dispatchEngineMode(page, 'a');
     await expect(page.getByTestId('hybrid-bar-error')).toContainText('モードA', { timeout: 10_000 });
   });
 });

@@ -1,4 +1,128 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Children, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { storageKey } from '../lib/channel';
+import { useMediaQuery } from '../lib/useMediaQuery';
+
+/**
+ * WO-UAT-01 — the input/output split every tool shares.
+ *
+ * Desktop: one row, two slots divided by a draggable separator (default 50:50,
+ * clamped 20–80, remembered per device). Each slot scrolls independently inside
+ * the shared viewport height. Mobile: a single pane with an input/output
+ * switch, because two side-by-side panes do not fit a 320px screen.
+ *
+ * Expects exactly two children in a fixed order: [input pane, output pane].
+ */
+const SPLIT_KEY = storageKey('adop0001.workspace.split');
+const SPLIT_MIN = 20;
+const SPLIT_MAX = 80;
+
+function readSplit(): number {
+  try {
+    const saved = Number(localStorage.getItem(SPLIT_KEY));
+    if (Number.isFinite(saved) && saved >= SPLIT_MIN && saved <= SPLIT_MAX) return saved;
+  } catch {
+    /* storage unavailable */
+  }
+  return 50;
+}
+
+export function WorkspacePanes(props: { children: ReactNode }) {
+  const panes = Children.toArray(props.children);
+  const desktop = useMediaQuery('(min-width: 1024px)');
+  const [mobileTab, setMobileTab] = useState<'input' | 'output'>('input');
+  const [split, setSplit] = useState<number>(readSplit);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragState = useRef<{ pointerId: number; startX: number; startSplit: number } | null>(null);
+
+  const commitSplit = (value: number) => {
+    const clamped = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(value)));
+    setSplit(clamped);
+    try {
+      localStorage.setItem(SPLIT_KEY, String(clamped));
+    } catch {
+      /* the split still applies for this tab */
+    }
+  };
+
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragState.current = { pointerId: event.pointerId, startX: event.clientX, startSplit: split };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragState.current;
+    const track = trackRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !track) return;
+    const width = track.getBoundingClientRect().width;
+    if (width <= 0) return;
+    commitSplit(drag.startSplit + ((event.clientX - drag.startX) / width) * 100);
+  };
+  const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (dragState.current?.pointerId === event.pointerId) dragState.current = null;
+  };
+
+  if (!desktop) {
+    const active = mobileTab === 'input' ? 0 : 1;
+    return (
+      <div className="panes panes-mobile" data-testid="workspace-panes" data-pane={mobileTab}>
+        <div className="seg mobile-pane-switch" role="group" aria-label="入力・出力の切り替え">
+          <button
+            type="button"
+            aria-pressed={mobileTab === 'input'}
+            onClick={() => setMobileTab('input')}
+            data-testid="mobile-tab-input"
+          >
+            入力
+          </button>
+          <button
+            type="button"
+            aria-pressed={mobileTab === 'output'}
+            onClick={() => setMobileTab('output')}
+            data-testid="mobile-tab-output"
+          >
+            出力
+          </button>
+        </div>
+        {/* Both panes stay mounted so a tool's own effects (preview, artifact
+            capture) behave exactly as on desktop; only the inactive one is
+            hidden. WO-UAT-01 §2. */}
+        <div className="panes-mobile-body">
+          {panes.map((pane, index) => (
+            <div key={index} className="panes-mobile-pane" hidden={index !== active}>
+              {pane}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="panes panes-split"
+      data-testid="workspace-panes"
+      ref={trackRef}
+      style={{ ['--split-input' as string]: `${split}%` }}
+    >
+      <div className="pane-slot pane-slot-input">{panes[0]}</div>
+      <div
+        className="pane-divider"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="入力と出力の分割"
+        title="ドラッグで分割幅を変更"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        data-testid="pane-divider"
+      >
+        <span className="pane-divider-grip" aria-hidden="true" />
+      </div>
+      <div className="pane-slot pane-slot-output">{panes[1]}</div>
+    </div>
+  );
+}
 
 export function Segmented<T extends string>(props: {
   value: T;

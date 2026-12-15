@@ -14,11 +14,13 @@
  * exercised for real. It is not a public gateway: no external connection is made.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { setEngineMode, showOutputPane, toggleTheme } from './shellAccess';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PREVIEW_ORIGIN } from './previewOrigin';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOWNLOADS = process.env.E2E_DOWNLOADS ?? path.resolve(HERE, '../../../../downloads');
@@ -63,7 +65,7 @@ function sseBody(answer: string): string {
 test.beforeAll(async () => {
   server = http.createServer((request, response) => {
     const cors = {
-      'access-control-allow-origin': 'http://127.0.0.1:4173',
+      'access-control-allow-origin': PREVIEW_ORIGIN,
       'access-control-allow-methods': 'POST, OPTIONS',
       'access-control-allow-headers': 'authorization, content-type, accept',
       'access-control-max-age': '600',
@@ -119,7 +121,7 @@ test.beforeEach(() => {
 });
 
 async function switchToHybrid(page: Page) {
-  await page.getByTestId('engine-mode-b').click();
+  await setEngineMode(page, 'b');
   await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
 }
 
@@ -150,15 +152,15 @@ test.describe('Phase 5C Stage 3 — release gate', () => {
     await page.goto('./#/shiori');
     await expect(page.getByTestId('shiori-preview')).toBeVisible();
 
-    // Mode A is the default: the bar states it and cannot send.
+    // Mode A is the default: the output-header action states it and cannot send.
+    // WO-UAT-03 §7: the AI supplement is a header button now, not a bar.
     await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'local');
-    await expect(page.getByTestId('hybrid-bar')).toHaveAttribute('data-engine-mode', 'local');
-    await expect(page.getByTestId('hybrid-mode-label')).toContainText('Mode A');
+    await expect(page.getByTestId('hybrid-open')).toHaveAttribute('data-engine-mode', 'local');
     await expect(page.getByTestId('hybrid-open')).toBeDisabled();
+    await expect(page.getByTestId('hybrid-open')).toHaveAttribute('title', /モードA/);
 
     await switchToHybrid(page);
-    await expect(page.getByTestId('hybrid-bar')).toHaveAttribute('data-engine-mode', 'hybrid');
-    await expect(page.getByTestId('hybrid-mode-label')).toContainText('Mode B');
+    await expect(page.getByTestId('hybrid-open')).toHaveAttribute('data-engine-mode', 'hybrid');
     await expect(page.getByTestId('hybrid-open')).toBeEnabled();
 
     await configureConnection(page, { screenshot: 'adop0001-5c-settings.png' });
@@ -222,23 +224,30 @@ test.describe('Phase 5C Stage 3 — release gate', () => {
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto('./#/shiori');
+      await showOutputPane(page, width);
       await expect(page.getByTestId('shiori-preview')).toBeVisible();
       for (const theme of ['dark', 'light'] as const) {
         const current = await page.locator('html').getAttribute('data-theme');
-        if (current !== theme) await page.getByTestId('theme-toggle').click();
+        if (current !== theme) await toggleTheme(page);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
         );
         expect(overflow, `overflow at ${width}px in ${theme}`).toBeLessThanOrEqual(1);
+        // The closed status chip keeps the engine mode readable at any width;
+        // the A/B switch itself lives inside the dropdown menu.
+        await expect(page.getByTestId('engine-mode-current')).toBeVisible();
+        // The output-header action is attached at every width, even while the
+        // mobile layout shows the input pane (the output pane is still mounted).
+        await expect(page.getByTestId('hybrid-open')).toBeAttached();
+        await page.getByTestId('status-dropdown').click();
         await expect(page.getByTestId('engine-mode-a')).toBeVisible();
         await expect(page.getByTestId('engine-mode-b')).toBeVisible();
-        await expect(page.getByTestId('engine-mode-current')).toBeVisible();
-        await expect(page.getByTestId('hybrid-bar')).toBeVisible();
         await page.getByTestId('engine-mode-b').click();
         await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'hybrid');
         await page.getByTestId('engine-mode-a').click();
         await expect(page.getByTestId('engine-mode-current')).toHaveAttribute('data-engine-mode', 'local');
+        await page.keyboard.press('Escape');
       }
       await page.screenshot({ path: path.join(DOWNLOADS, `adop0001-5c-layout-${width}.png`) });
     }

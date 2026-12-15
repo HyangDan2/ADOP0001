@@ -10,6 +10,7 @@ import { createMockTransport } from '../src/engine/hybrid/mock';
 import {
   CONNECTION_SETTINGS_KEY,
   DEFAULT_CONNECTION_SETTINGS,
+  REQUEST_POLICY,
   TEST_CONNECTION_MESSAGE,
   createConnectionSettingsStore,
   createMemoryApiKey,
@@ -57,21 +58,30 @@ describe('defaults match the Phase 5C specification', () => {
 });
 
 describe('normalizeConnectionSettings', () => {
-  it('clamps numbers into their bounds and fills the rest from the defaults', () => {
+  it('keeps only the two connection fields and pins the fixed request policy', () => {
+    // WO-UAT-04 §3: the removed generation controls are not read back, so a
+    // legacy record cannot re-introduce a value into the request body.
     const normalized = normalizeConnectionSettings({
       baseUrl: ' https://api.example.invalid/v1 ',
       model: 'gpt-test',
-      temperature: 9,
+      temperature: 1.9,
       maxOutputTokens: 1,
-      streaming: 'yes',
-      promptStrategy: 'wild',
+      streaming: false,
+      structuredOutput: true,
+      promptStrategy: 'few-shot',
+      contextLimit: 4096,
+      requestTimeoutMs: 1000,
       unknownField: 'ignored',
     });
     expect(normalized.baseUrl).toBe('https://api.example.invalid/v1');
-    expect(normalized.temperature).toBe(2);
-    expect(normalized.maxOutputTokens).toBe(64);
-    expect(normalized.streaming).toBe(true);
+    expect(normalized.model).toBe('gpt-test');
+    expect(normalized.temperature).toBe(REQUEST_POLICY.temperature);
+    expect(normalized.maxOutputTokens).toBe(REQUEST_POLICY.maxOutputTokens);
+    expect(normalized.streaming).toBe(REQUEST_POLICY.streaming);
+    expect(normalized.structuredOutput).toBe(REQUEST_POLICY.structuredOutput);
     expect(normalized.promptStrategy).toBe('zero-shot');
+    expect(normalized.contextLimit).toBe(REQUEST_POLICY.contextLimit);
+    expect(normalized.requestTimeoutMs).toBe(REQUEST_POLICY.requestTimeoutMs);
     expect(Object.keys(normalized)).not.toContain('unknownField');
   });
 
@@ -118,7 +128,13 @@ describe('settings store never keeps the API key', () => {
 
     const written = store.write({ ...valid, temperature: 0.7 });
     expect(written.ok).toBe(true);
-    expect(store.read()).toMatchObject({ baseUrl: valid.baseUrl, model: 'gpt-test', temperature: 0.7 });
+    expect(store.read()).toMatchObject({ baseUrl: valid.baseUrl, model: 'gpt-test' });
+    // Only the two connection fields are stored; a removed control is not kept.
+    expect(store.read().temperature).toBe(REQUEST_POLICY.temperature);
+    expect([...Object.keys(JSON.parse(storage.getItem(CONNECTION_SETTINGS_KEY) ?? '{}'))].sort()).toEqual([
+      'baseUrl',
+      'model',
+    ]);
   });
 
   it('drops an apiKey that a caller tries to save with the settings', () => {

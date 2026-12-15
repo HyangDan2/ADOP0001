@@ -1,21 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
-import { EmptyHint, LineEditor, ToolPane, useDropFile } from '../../components/ui';
+import { EmptyHint, LineEditor, ToolPane, WorkspacePanes, useDropFile } from '../../components/ui';
 import { ExportModal } from '../../components/ExportModal';
-import { CODE_FILE_ACCEPT } from '../../lib/fileKinds';
-import { useOpenedFile } from '../../lib/fileBus';
-import { readSourceFile, takeFileInput } from '../../lib/fileInput';
+import { SourcePaneActions } from '../../components/SourcePaneActions';
+import { DiagnosticsAction } from '../../components/DiagnosticsAction';
+import { useClearInput, useWorkspaceOpenInput } from '../../lib/fileBus';
+import { useEngineMode } from '../../lib/engineMode';
+import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
 import { downloadBlob } from '../../lib/util';
 import { useToolDraft } from '../../lib/drafts';
 import { errorMessage, useRequestGate } from '../../lib/requestGate';
 import { DraftStateBadge } from '../../components/DraftStateBadge';
-import { EngineDiagnostics } from '../../components/EngineDiagnostics';
 import type { EngineDiagnostic } from '../../adapters/types';
 import { SAMPLE_BY_EXT } from '../samples';
 import { FRAMEWORK_LABEL, outputFileName, type Framework, type HaruhiOutput } from './adapter';
 import { runEngine } from '../../engine/core/runner';
 import { assertArtifactRevision } from '../../lib/artifactRevision';
 import { HybridAssist } from '../../components/HybridAssist';
+import {
+  ARTIFACT_SLOTS,
+  validatesArtifactDependency,
+  haruhiContents,
+  haruhiValidationContext,
+} from '../../features/artifacts/tools';
+import { contentTypeForHaruhiFramework, type HaruhiFramework } from '../../engine/artifacts/contentTypes';
+import { useArtifactCapture } from '../../components/artifacts/useArtifactCapture';
+import { ArtifactSlotStatus } from '../../components/artifacts/ArtifactStatus';
+import { entryByRole, guardCopyText, guardExport } from '../../components/artifacts/ExportGuard';
 
 /** Japanese explanation for a branch that no running test reaches. */
 function branchReasonLabel(item: { reasonCode?: string; reason?: string }): string {
@@ -55,12 +66,16 @@ export function HaruhiTool() {
   const [diagnostics, setDiagnostics] = useState<EngineDiagnostic[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [hybridOpen, setHybridOpen] = useState(false);
+  const mode = useEngineMode();
   const [elapsed, setElapsed] = useState(0);
   const timer = useRef<number | null>(null);
   const gate = useRequestGate();
   // PATCH-006: input/output revisions so a stale result can never be exported.
   const inputRevision = useRef(0);
   const outputRevision = useRef<number | null>(null);
+  /** CP03: framework is both output identity and validator selection. */
+  const artifact = useArtifactCapture<'haruhi'>(ARTIFACT_SLOTS.haruhi);
 
   useEffect(() => {
     if (timer.current) window.clearTimeout(timer.current);
@@ -92,6 +107,15 @@ export function HaruhiTool() {
           outputRevision.current = revision;
           setDiagnostics(result.diagnostics);
           setElapsed(result.elapsedMs);
+          artifact.remember(result.context);
+          artifact.capture({
+            contents: haruhiContents(result.output, framework),
+            validationContext: haruhiValidationContext(framework),
+            inputRevision: revision,
+            dependencies: () =>
+              validatesArtifactDependency({ artifactType: 'source-code', sourceText: source }),
+            isCurrent: () => outputRevision.current === revision && inputRevision.current === revision,
+          });
         })
         .catch((cause) => {
           if (!request.isCurrent()) return;
@@ -111,6 +135,12 @@ export function HaruhiTool() {
       gate.invalidate();
     };
   }, [source, fileName, framework]);
+
+  const binding = {
+    slot: ARTIFACT_SLOTS.haruhi,
+    assertCurrent: () => assertArtifactRevision(inputRevision.current, outputRevision.current),
+    liveFingerprint: () => artifact.liveFingerprint(),
+  };
 
   const showToast = (message: string) => {
     setToast(message);
@@ -133,56 +163,26 @@ export function HaruhiTool() {
 
   const drop = useDropFile((file) => void loadFile(file));
 
-  useOpenedFile('haruhi', (opened) => {
-    // A workspace pick is a newer input than any read still in flight.
-    input.commit();
+  // WO-UAT-03 §6: the workspace opens files now, and the pane's arbiter still
+  // makes typing win over a read that has not landed yet (WO-02).
+  useWorkspaceOpenInput('haruhi', input, (opened) => {
     setSource(opened.text);
     setFileName(opened.name);
     showToast(`${opened.path} を開きました`);
   });
 
+  // WO-UAT-03 §6: Clear left the header; the app menu still reaches it.
+  useClearInput('haruhi', () => setSource(''));
+
   return (
     <>
-      <div className="panes">
+      <WorkspacePanes>
         <ToolPane
           title="ソース入力"
           testId="pane-haruhi-input"
-          actions={
-            <>
-              <label className="btn btn-sm" data-testid="haruhi-open">
-                ファイルを開く
-                <input
-                  type="file"
-                  accept={CODE_FILE_ACCEPT}
-                  style={{ display: 'none' }}
-                  onChange={(event) => {
-                    const file = takeFileInput(event);
-                    if (file) void loadFile(file);
-                  }}
-                />
-              </label>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSource('')}>
-                クリア
-              </button>
-            </>
-          }
+          actions={<SourcePaneActions toolId="haruhi" />}
           foot={<><span>{fileName}</span><span>{busy ? '生成中…' : `${elapsed} ms`}</span></>}
         >
-          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
-            {SAMPLE_BY_EXT.map((sample) => (
-              <button
-                key={sample.fileName}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setSource(sample.code);
-                  setFileName(sample.fileName);
-                }}
-              >
-                {sample.label}
-              </button>
-            ))}
-          </div>
           <div style={{ position: 'relative', flex: 1, display: 'flex', minHeight: 0 }} {...drop.handlers}>
             <LineEditor value={source} onChange={setSource} ariaLabel="テスト対象のソース" />
             <div className={`dropzone ${drop.active ? 'active' : ''}`}>ソースファイルをドロップ</div>
@@ -193,20 +193,44 @@ export function HaruhiTool() {
           title="生成されたテスト"
           testId="pane-haruhi-output"
           actions={
-            <select
-              aria-label="テストフレームワーク"
-              value={framework}
-              onChange={(event) => setFramework(event.target.value as Framework)}
-              className="btn btn-sm"
-              data-testid="haruhi-framework"
-              style={{ background: 'var(--panel-2)' }}
-            >
-              {FRAMEWORKS.map((item) => (
-                <option key={item} value={item}>
-                  {FRAMEWORK_LABEL[item]}
-                </option>
-              ))}
-            </select>
+            <>
+              {/* WO-UAT-03 §7: output-side settings stay here; the result actions live top-right. */}
+              <select
+                aria-label="テストフレームワーク"
+                value={framework}
+                onChange={(event) => setFramework(event.target.value as Framework)}
+                className="btn btn-sm"
+                data-testid="haruhi-framework"
+                style={{ background: 'var(--panel-2)' }}
+              >
+                {FRAMEWORKS.map((item) => (
+                  <option key={item} value={item}>
+                    {FRAMEWORK_LABEL[item]}
+                  </option>
+                ))}
+              </select>
+              <DiagnosticsAction diagnostics={diagnostics} />
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setHybridOpen(true)}
+                disabled={!output || mode === 'local'}
+                data-testid="hybrid-open"
+                data-engine-mode={mode}
+                title={
+                  mode === 'local'
+                    ? 'モードA（ローカル解析）では AI 補完を行いません。'
+                    : output
+                      ? 'AI 補完（送信の前に必ず事前確認を開きます）'
+                      : 'ローカル解析が終わると使えます。'
+                }
+              >
+                AI 補完
+              </button>
+              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="haruhi-export">
+                エクスポート
+              </button>
+            </>
           }
           foot={
             <>
@@ -226,11 +250,6 @@ export function HaruhiTool() {
                 分岐チェックリスト
               </button>
             </div>
-            <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-              <button type="button" className="btn btn-sm btn-primary" disabled={!output} onClick={() => setExportOpen(true)} data-testid="haruhi-export">
-                エクスポート
-              </button>
-            </span>
           </div>
           <div className="scroll" data-testid="haruhi-output">
             {error ? <EmptyHint title="テストを生成できませんでした">{error}</EmptyHint> : null}
@@ -271,7 +290,7 @@ export function HaruhiTool() {
             ) : null}
           </div>
         </ToolPane>
-      </div>
+      </WorkspacePanes>
       <HybridAssist
         toolId="haruhi"
         source={source}
@@ -279,8 +298,21 @@ export function HaruhiTool() {
         options={{ framework }}
         localOutput={output}
         targetLanguage={framework}
+        open={hybridOpen}
+        onClose={() => setHybridOpen(false)}
         onApplied={(next, note) => {
           setOutput(next);
+          const revision = inputRevision.current;
+          outputRevision.current = revision;
+          artifact.capture({
+            contents: haruhiContents(next, framework),
+            validationContext: haruhiValidationContext(framework),
+            inputRevision: revision,
+            forceAppend: true,
+            dependencies: () =>
+              validatesArtifactDependency({ artifactType: 'source-code', sourceText: source }),
+            isCurrent: () => outputRevision.current === revision && inputRevision.current === revision,
+          });
           showToast(note);
         }}
       />
@@ -288,6 +320,11 @@ export function HaruhiTool() {
         <span className="dot" /> <span>ローカル静的解析</span>
         <span>{busy ? '処理中' : '待機中'}</span>
         <DraftStateBadge state={draftState} />
+        <ArtifactSlotStatus
+          slot={ARTIFACT_SLOTS.haruhi}
+          label="テスト"
+          stale={outputRevision.current === null || outputRevision.current !== inputRevision.current}
+        />
         <span
           className={error ? 'err' : 'ok'}
           data-testid="status-message"
@@ -295,7 +332,6 @@ export function HaruhiTool() {
         >
           {error ? `エラー: ${error}` : busy ? '処理中' : 'エラーなし'}
         </span>
-        <EngineDiagnostics diagnostics={diagnostics} />
       </div>
       {toast ? <div className="toast">{toast}</div> : null}
       {exportOpen && output ? (
@@ -309,14 +345,30 @@ export function HaruhiTool() {
               label: `.${output.fileName.split('.').slice(1).join('.')}`,
               description: `${FRAMEWORK_LABEL[framework]} 向けのテストファイル`,
               fileName: (base) => outputFileName(framework, base),
-              run: (base) => {
-                assertArtifactRevision(inputRevision.current, outputRevision.current);
-                downloadBlob(outputFileName(framework, base), output.code, 'text/plain;charset=utf-8');
+              run: async (base) => {
+                binding.assertCurrent();
+                await guardExport(
+                  binding,
+                  [
+                    {
+                      format: 'test',
+                      fileName: outputFileName(framework, base),
+                      contentType: contentTypeForHaruhiFramework(framework as HaruhiFramework),
+                      entry: entryByRole('primary'),
+                      payload: () => output.code,
+                    },
+                  ],
+                  (bytes, name) => downloadBlob(name, bytes, 'text/plain;charset=utf-8'),
+                );
               },
-              copy: () => {
-                assertArtifactRevision(inputRevision.current, outputRevision.current);
-                return output.code;
-              },
+              copy: () =>
+                guardCopyText(binding, {
+                  format: 'test',
+                  fileName: outputFileName(framework, fileName.replace(/\.[^.]+$/, '') || 'source'),
+                  contentType: contentTypeForHaruhiFramework(framework as HaruhiFramework),
+                  entry: entryByRole('primary'),
+                  text: output.code,
+                }),
             },
           ]}
         />
