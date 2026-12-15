@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FewShotExample, ToolId } from '../adapters/types';
 import type { ToolMeta } from '../adapters/registry';
-import { downloadBlob } from '../lib/util';
+import { downloadBlob } from '../lib/dom';
 import { FEW_SHOT_FILE_ACCEPT, isBinaryFile, languageTagFor } from '../lib/fileKinds';
 import { MAX_INSTRUCTION_LENGTH, PROMPT_PLACEHOLDER, readPrompt, savePrompt } from '../lib/promptStore';
 import {

@@ -30,41 +30,11 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function downloadBlob(fileName: string, data: string | Blob | Uint8Array | ArrayBuffer, type: string): void {
-  const blob = new Blob([data as unknown as BlobPart], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
-
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    /* fall through to the legacy path */
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
+/**
+ * ADOP-WO-0002 B05 (P2): `downloadBlob` and `copyText` moved to `src/lib/dom.ts`.
+ * This module is imported by the engine and the adapters, so it stays free of DOM
+ * globals (`document`, `Blob`, `navigator`). Import them from `lib/dom` in the UI.
+ */
 
 export function baseName(file: string): string {
   const clean = file.replace(/\\/g, '/');

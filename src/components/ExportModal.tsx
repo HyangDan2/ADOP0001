@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { copyText } from '../lib/util';
+import { platform } from '../platform';
 
 /** One downloadable (or copyable) artifact of a tool. */
 export interface ExportFormat {
@@ -122,7 +122,7 @@ export function ExportModal(props: {
                         return;
                       }
                       void Promise.resolve(pending)
-                        .then((text) => copyText(text))
+                        .then((text) => platform().copyText(text))
                         .then(
                           (ok) =>
                             announce(

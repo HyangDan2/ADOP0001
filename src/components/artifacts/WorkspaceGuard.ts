@@ -28,6 +28,7 @@ import { artifactTypeDescriptor } from '../../engine/artifacts/registry';
 import { exportByteHash } from '../../lib/artifacts/hash';
 import { assertRegisteredExportFormat } from '../../engine/artifacts/export/registry';
 import { validationContextForRevision } from '../../features/artifacts/tools';
+import { labelFor } from '../../i18n';
 import {
   ARCHIVED_ARTIFACT_MESSAGE,
   NO_ARTIFACT_MESSAGE,
@@ -249,5 +250,6 @@ export async function revalidateCurrentRevision(
 
 /** Descriptor metadata the workspace shows next to an artifact. */
 export function workspaceArtifactLabel(slot: Pick<ArtifactSlot, 'artifactType'>): string {
-  return artifactTypeDescriptor(slot.artifactType).labelJa;
+  // The machine id is `artifactType`; the words are the UI resource (B04).
+  return labelFor('artifactTypes', slot.artifactType, artifactTypeDescriptor(slot.artifactType).labelJa);
 }

@@ -25,10 +25,24 @@ export default defineConfig({
   ],
   webServer: process.env.E2E_BASE_URL
     ? undefined
-    : {
-        command: 'npm run preview',
-        url: 'http://127.0.0.1:4173/ADOP0001/',
-        reuseExistingServer: true,
-        timeout: 180_000,
-      },
+    : [
+        {
+          command: 'npm run preview',
+          url: 'http://127.0.0.1:4173/ADOP0001/',
+          reuseExistingServer: true,
+          timeout: 180_000,
+        },
+        // ADOP-WO-0002 B04: the wrapper profile build is served on its own port so
+        // `profile-build.spec.ts` can prove both products run from one source tree.
+        ...(process.env.E2E_PROFILE_BUILD
+          ? [
+              {
+                command: 'ADOP_PRODUCT_PROFILE=ko-web-example npm run preview -- --port 4174',
+                url: 'http://127.0.0.1:4174/',
+                reuseExistingServer: true,
+                timeout: 180_000,
+              },
+            ]
+          : []),
+      ],
 });

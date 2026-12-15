@@ -183,7 +183,31 @@ function imageParagraph(path: string, alt: string, ctx: BlockContext): string {
   const meta = ctx.bundle.images?.[mediaPath] ?? ctx.bundle.images?.[path];
   const { cx, cy } = emuForImage(base64, meta);
   const index = (ctx.imageCounter.next += 1);
-  return `<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${index}" name="Picture ${index}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index}" name="Picture ${index}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  // DEF-01: a DrawingML picture written as text carries its own `a` / `pic`
+  // declarations. Real Word documents declare them locally on `wp:inline`, so the
+  // root `w:document` element has neither; re-emitting the picture without them
+  // produced XML that Word, python-docx and lxml all reject (namespace prefix `a`
+  // on `graphic` is not defined). `wp:cNvGraphicFramePr` is restored as well: it is
+  // what keeps the picture's aspect ratio when the frame is resized.
+  return `<w:p><w:r><w:drawing><wp:inline xmlns:a="${DRAWINGML_MAIN_NS}" xmlns:pic="${DRAWINGML_PICTURE_NS}" distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${index}" name="Picture ${index}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="${DRAWINGML_MAIN_NS}" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${index}" name="Picture ${index}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
+const DRAWINGML_MAIN_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const DRAWINGML_PICTURE_NS = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
+
+/**
+ * DEF-01: make sure the document element declares the DrawingML prefixes.
+ *
+ * `bundle.ooxml.documentNamespaces` is copied from the original root element, and
+ * documents produced by Word, LibreOffice or python-docx usually declare `a` and
+ * `pic` locally on `wp:inline` instead. Preserved blocks and rebuilt pictures both
+ * carry `a:` / `pic:` elements, so the root declaration is added when missing.
+ */
+function ensureDrawingNamespaces(namespaces: string): string {
+  const additions: string[] = [];
+  if (!/(^|\s)xmlns:a=/.test(namespaces)) additions.push(`xmlns:a="${DRAWINGML_MAIN_NS}"`);
+  if (!/(^|\s)xmlns:pic=/.test(namespaces)) additions.push(`xmlns:pic="${DRAWINGML_PICTURE_NS}"`);
+  return additions.length ? `${namespaces} ${additions.join(' ')}` : namespaces;
 }
 
 function tableXml(rows: string[][], ctx: BlockContext, header: boolean): string {
@@ -517,7 +541,9 @@ const DEFAULT_NAMESPACES =
 
 function documentOpen(bundle: KotohaBundle): string {
   const declared = bundle.ooxml.documentNamespaces?.trim();
-  const namespaces = declared && declared.includes('xmlns:w=') ? declared : DEFAULT_NAMESPACES;
+  const namespaces = ensureDrawingNamespaces(
+    declared && declared.includes('xmlns:w=') ? declared : DEFAULT_NAMESPACES,
+  );
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${namespaces}><w:body>`;
 }
 

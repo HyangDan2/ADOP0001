@@ -10,6 +10,12 @@ The code is the source of truth for the interfaces; the excerpts below are quote
 
 ## 0. Language policy
 
+ADOP-WO-0002 B04 moved the UI words out of the components: the Japanese table below is the
+`aomatsukan` profile's copy (`src/i18n/ja.ts`), and a different product profile selects a different
+resource set (`src/i18n/ko.ts`). Tool outputs are unaffected by that choice — they stay English in
+every profile, which is enforced by `tests/language.test.ts` and `tests/product-artifact-language.test.ts`.
+The rest of this section describes the reference (public) product.
+
 | Surface | Language |
 | --- | --- |
 | App UI: shell, switcher labels, badges, buttons, tabs, panel titles, status bar, toasts, Help modal, Kotoha inspector, `index.html` meta, `manifest.json`, `og-image.png` | Japanese (Japanese honorific register, developer-tool vocabulary) |
@@ -990,7 +996,9 @@ may only fill holes an example can justify.
 
 ## 6. Deployment
 
-- `vite.config.ts` sets `base: '/ADOP0001/'` for GitHub Pages.
+- `vite.config.ts` sets `base: '/ADOP0001/'` for GitHub Pages (the public profile). A wrapper
+  profile build (`ADOP_PRODUCT_PROFILE=<id> npm run build`) writes `dist-<id>/` with a relative base
+  unless `ADOP_PRODUCT_BASE` says otherwise; `npm run qa:profiles` checks both bundles.
 - `.github/workflows/deploy.yml` runs the full gate on every push to `main`, every pull request and on
   demand: `npm ci` → `tsc --noEmit` → `npm test` → generated-code QA (real Jest, pytest, gcc/g++,
   Go when available) → `vite build` → Playwright. QA JSON and logs are uploaded as an artifact even
@@ -1023,3 +1031,116 @@ overlay (fixed, below the topbar):
   and `エクスポート`.
 - WO-02's "newest input wins" rule is enforced for workspace opens by `useWorkspaceOpenInput`, which
   numbers the open in the pane's own input arbiter.
+
+## 7. Product & platform layer (ADOP-WO-0002 B04)
+
+One build of this repository serves several products. What they share is the engine, the workspace,
+the artifact pipeline, the AI interface and the UI; what differ are branding, locale, deployment
+profile, platform adapter, enterprise configuration and MCP integration. The layers below are the
+contract that keeps it that way.
+
+```mermaid
+flowchart TB
+  subgraph Product["Product profile — src/product"]
+    P[ProductProfile<br/>id · locale · platform · brand · features · toolCopy]
+    R[resolve / apply<br/>inject → build profile → public default]
+  end
+  subgraph UI["Common UI — src/components, src/App.tsx"]
+    I[src/i18n<br/>ja · ko · wrapper dictionary]
+    B[src/engine/branding.ts<br/>artifactName, Latin only]
+  end
+  subgraph Port["Platform port — src/platform"]
+    C[PlatformPort contract]
+    W[web adapter<br/>download · clipboard · file picker]
+    H[host adapter<br/>wrapper HostBridge: bounded workspace · MCP]
+  end
+  subgraph Engine["Common engine — src/engine, src/tools (unchanged)"]
+    E[engine · adapters · artifacts · project · hybrid]
+  end
+  R --> I
+  R --> B
+  UI --> C
+  C --> W
+  C --> H
+  Engine -.never imports.-> Port
+```
+
+### 7.1 Product profile (`src/product/contracts.ts`)
+
+`ProductProfile` is the whole of what a product may say:
+
+| Field | Changes | Does not change |
+| --- | --- | --- |
+| `id` | build profile name (`aomatsukan`, `ko-web-example`) | any storage name, tool id, MCP tool name or file name |
+| `locale` | the UI resource set | any machine payload |
+| `platform` | which `PlatformPort` default applies | the engine |
+| `brand` | UI names and the Latin `artifactName` written into generated files | the artifact payload |
+| `features` | switches a shared capability off | re-implements nothing |
+| `toolCopy` | per-tool label / tagline override | tool identity, route, adapter |
+
+`applyProductProfile()` is the single place a profile takes effect: it installs the UI locale, the
+artifact branding and the capability set, before the first render (`src/main.tsx`). A wrapper that
+cannot be built from a public profile injects one with `globalThis.__ADOP_PRODUCT__` before it
+imports `main`. A malformed profile is refused (`validateProductProfile`), and an `artifactName` that
+is not Latin is refused (`installArtifactBranding`) rather than written into an artifact.
+
+Capabilities are read with `enabled('hybridAi')` etc.; no shared code branches on a product id. The
+public profile keeps every switch on, so the released product is unchanged.
+
+### 7.2 UI resources (`src/i18n`)
+
+`UiDictionary` is typed, so a missing translation is a compile error.
+- `shell` — document title/description, brand link, drawer, menu, mode button, sample notice, theme.
+- `tools` — the six entries the mode switcher and About modal show (label, tagline, description).
+- `artifactTypes`, `warnings` — words for machine codes (`specification`, `footnote`, …). The engine
+  emits the code; the UI resolves the words (`labelFor`). The hybrid fact line carries only the code.
+
+Current coverage is stated honestly: shell + tool catalogue are translated (ja, ko); the six tool
+panes still carry Japanese copy in the shared components, recorded as `ADAPTED` in
+`docs/gate-b/FEATURE_PARITY_REPORT.md`.
+
+### 7.3 Artifact branding (`src/engine/branding.ts`)
+
+`artifactBrand().productName` is what a generated file says it was made by. It is a flat Latin name
+taken from `ProductBrand.artifactName`, because an artifact is read by other tools and reviewed in
+other locales. The default reproduces the bytes every release has produced.
+
+### 7.4 Platform port (`src/platform`)
+
+```text
+PlatformPort
+  id, capabilities
+  openFile(filter) → PickedFile | null
+  saveFile({name, bytes, mime}) → SaveResult
+  copyText(text) → boolean
+  host?: HostBridge            (wrapper only)
+HostBridge
+  id, openFile, saveFile, copyText?
+  workspace?: { root, readFile, writeFile, listFiles }   bounded workspace
+  mcp?: { status, attach, detach }                        MCP module control
+```
+
+The browser adapter is the default and reproduces the previous behaviour exactly (anchor download,
+clipboard fallback, `<input type="file">`). A native wrapper implements `HostBridge` and installs
+`createHostPlatform(bridge)` before the first render; the engine is untouched because it takes and
+returns bytes.
+
+### 7.5 Build profiles (`vite.config.ts`)
+
+| Profile | Output | Base | Document |
+| --- | --- | --- | --- |
+| `aomatsukan` (default) | `dist/` | `/ADOP0001/` | unchanged `index.html` (ja) |
+| `ko-web-example` | `dist-ko-web-example/` | `./` | `<html lang="ko">`, wrapper title |
+
+`npm run build` is unchanged for the public product. `npm run build:profiles` builds both, and
+`npm run qa:profiles` verifies the compiled build input (`VITE_ADOP_PRODUCT:<id>`), the document
+metadata, the brand and the copy in each bundle. `tests/e2e/profile-build.spec.ts` runs both builds
+in a browser and reads the resolved profile from the page.
+
+### 7.6 Boundaries the build enforces
+
+`npm run qa:contracts` fails when:
+1. `src/engine/**` imports `lib/dom`, `src/platform`, React, `src/components` or `src/i18n`;
+2. a non-pane file under `src/tools/**` imports a DOM or platform module (the P2 rule);
+3. a machine-contract module under `src/engine/{core,parser,project,artifacts}` imports UI resources;
+4. a component reaches into a tool's internals instead of the registry.
