@@ -36,8 +36,9 @@ function runBlocks(text: string): string[] {
 }
 
 describe('on-demand deployment workflow (WO-OPS-01C)', () => {
-  it('offers every lifecycle action and only publishes on dispatch', () => {
-    for (const action of ['beta-deploy', 'beta-rollback', 'beta-remove', 'production-deploy', 'production-rollback']) {
+  it('offers the production lifecycle actions and only publishes on dispatch', () => {
+    // ADOP-WO-0002 A04 retired the beta channel: only production actions remain.
+    for (const action of ['production-deploy', 'production-rollback']) {
       expect(live).toContain(`- ${action}`);
     }
     expect(live).toContain('approval_reference:');
@@ -78,7 +79,7 @@ describe('on-demand deployment workflow (WO-OPS-01C)', () => {
     expect(live).not.toMatch(/\|\|\s*true/);
   });
 
-  it('preserves and verifies the untouched channel before and after publishing', () => {
+  it('preserves and verifies what it does not own before and after publishing', () => {
     expect(live).toContain('capture --base');
     expect(live).toContain('--action "$ACTION"');
     expect(live).toContain('site.mjs verify');
@@ -90,7 +91,7 @@ describe('on-demand deployment workflow (WO-OPS-01C)', () => {
   });
 
   it('keeps the documented gate copy in step with the live workflow', () => {
-    for (const marker of ['beta-deploy', 'pages-site', 'approval_reference', 'site.mjs verify']) {
+    for (const marker of ['production-deploy', 'pages-site', 'approval_reference', 'site.mjs verify']) {
       expect(reference, marker).toContain(marker);
     }
     expect(reference).toBe(live);
