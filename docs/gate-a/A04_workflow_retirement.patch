@@ -1,5 +1,5 @@
 --- .github/workflows/deploy.yml	2026-12-15 19:38:23.456403364 +0900
-+++ docs/gate-a/deploy.yml.proposed	2026-12-15 19:43:04.248416788 +0900
++++ docs/gate-a/deploy.yml.proposed	2026-12-15 20:06:02.184482662 +0900
 @@ -1,10 +1,11 @@
 -# ADOP0001 quality gate and channel deployments (WO-OPS-01).
 +# ADOP0001 quality gate and production deployment.
@@ -36,8 +36,18 @@
            esac
            case "$SOURCE_SHA" in
              (*[!0-9a-f]*|'') echo "source_sha must be a 40-character lowercase SHA" >&2; exit 1 ;;
-@@ -128,17 +126,13 @@
-             RESOLVED=$(git rev-parse "$SOURCE_REF^{commit}")
+@@ -125,20 +123,22 @@
+           test "$(git rev-parse HEAD)" = "$SOURCE_SHA" || { echo "checked-out HEAD is not source_sha" >&2; exit 1; }
+           if [ -n "$SOURCE_REF" ]; then
+             git fetch --no-tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*" >/dev/null 2>&1
+-            RESOLVED=$(git rev-parse "$SOURCE_REF^{commit}")
++            # The checkout is detached and branches are fetched into
++            # refs/remotes/origin/*, so a branch source_ref is resolved there.
++            REF_TARGET="refs/remotes/origin/${SOURCE_REF#refs/heads/}"
++            case "$SOURCE_REF" in
++              refs/heads/*) RESOLVED=$(git rev-parse "$REF_TARGET^{commit}") ;;
++              *) RESOLVED=$(git rev-parse "$SOURCE_REF^{commit}" || git rev-parse "$REF_TARGET^{commit}") ;;
++            esac
              test "$RESOLVED" = "$SOURCE_SHA" || { echo "source_ref $SOURCE_REF resolves to $RESOLVED, not source_sha" >&2; exit 1; }
            fi
 -          case "$ACTION" in
@@ -60,7 +70,7 @@
            echo "deployment SHA verified: $SOURCE_SHA (baseline $BASELINE_SHA)"
  
        - name: Prior CI evidence for the SHA
-@@ -254,26 +248,18 @@
+@@ -254,26 +254,18 @@
              qa-artifacts
            if-no-files-found: ignore
  
@@ -92,7 +102,7 @@
      needs: build
      runs-on: ubuntu-latest
      permissions:
-@@ -303,14 +289,14 @@
+@@ -303,14 +295,14 @@
            test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA" || { echo "deploy checkout is not source_sha" >&2; exit 1; }
  
        - name: Download channel dist
@@ -109,7 +119,7 @@
          env:
            GH_TOKEN: ${{ github.token }}
            ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
-@@ -333,10 +319,8 @@
+@@ -333,10 +325,8 @@
            set -eu
            PRIOR_MANIFEST=$(find prior -name 'manifest-*.json' -type f | head -n 1)
            test -n "$PRIOR_MANIFEST" || { echo "prior deployment manifest artifact missing" >&2; exit 1; }
@@ -121,7 +131,7 @@
            echo "prior_approval=$PRIOR_APPROVAL" >> "$GITHUB_OUTPUT"
  
        - name: Capture live site and assemble candidate
-@@ -351,7 +335,7 @@
+@@ -351,7 +341,7 @@
          run: |
            set -eu
            BASE="https://hyangdan2.github.io/ADOP0001/"
@@ -130,7 +140,7 @@
              echo "channel dist index.html missing" >&2; exit 1
            fi
            mkdir -p live archive
-@@ -370,7 +354,6 @@
+@@ -370,7 +360,6 @@
            cp "site/site-manifest.json" "archive/manifest-${ACTION}-${SOURCE_SHA}.json"
  
        - name: Emit production baseline for the approved deployment

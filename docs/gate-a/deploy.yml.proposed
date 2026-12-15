@@ -123,7 +123,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA" || { echo "checked-out HEAD is not source_sha" >&2; exit 1; }
           if [ -n "$SOURCE_REF" ]; then
             git fetch --no-tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*" >/dev/null 2>&1
-            RESOLVED=$(git rev-parse "$SOURCE_REF^{commit}")
+            # The checkout is detached and branches are fetched into
+            # refs/remotes/origin/*, so a branch source_ref is resolved there.
+            REF_TARGET="refs/remotes/origin/${SOURCE_REF#refs/heads/}"
+            case "$SOURCE_REF" in
+              refs/heads/*) RESOLVED=$(git rev-parse "$REF_TARGET^{commit}") ;;
+              *) RESOLVED=$(git rev-parse "$SOURCE_REF^{commit}" || git rev-parse "$REF_TARGET^{commit}") ;;
+            esac
             test "$RESOLVED" = "$SOURCE_SHA" || { echo "source_ref $SOURCE_REF resolves to $RESOLVED, not source_sha" >&2; exit 1; }
           fi
           test "$GITHUB_REF" = "refs/heads/main" || { echo "production deployment must be dispatched from main" >&2; exit 1; }
