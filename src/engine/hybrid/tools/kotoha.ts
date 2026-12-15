@@ -48,7 +48,8 @@ export const kotohaSpec: ToolHybridSpec<'kotoha'> = {
     }
     if (output.warnings.length) {
       lines.push('conversion warnings (local facts):');
-      for (const warning of output.warnings.slice(0, 20)) lines.push(`- ${warning.code}: ${warning.labelJa} ×${warning.count}`);
+      // B04: the model reads the stable code, not a UI string; the pane localizes it.
+      for (const warning of output.warnings.slice(0, 20)) lines.push(`- ${warning.code} ×${warning.count}`);
     }
     return lines.join('\n');
   },

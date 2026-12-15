@@ -7,7 +7,7 @@ import { useClearInput, useWorkspaceOpenInput } from '../../lib/fileBus';
 import { useEngineMode } from '../../lib/engineMode';
 import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
-import { downloadBlob } from '../../lib/util';
+import { downloadBlob } from '../../lib/dom';
 import { useToolDraft } from '../../lib/drafts';
 import { assertArtifactRevision } from '../../lib/artifactRevision';
 import { errorMessage, useRequestGate } from '../../lib/requestGate';

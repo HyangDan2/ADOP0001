@@ -38,7 +38,8 @@ import {
   type ProjectPackageManifest,
 } from '../../lib/artifacts/projectPackage';
 import { artifactRepository } from '../../lib/artifacts/capture';
-import { downloadBlob } from '../../lib/util';
+import { labelFor } from '../../i18n';
+import { platform } from '../../platform';
 import {
   assertStoredExportEligible,
   guardStoredExport,
@@ -78,7 +79,8 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 function artifactTitle(artifact: ArtifactRecord): string {
-  return `${TOOL_LABEL[artifact.toolId] ?? artifact.toolId} / ${artifactTypeDescriptor(artifact.artifactType).labelJa}`;
+  const descriptor = artifactTypeDescriptor(artifact.artifactType);
+  return `${TOOL_LABEL[artifact.toolId] ?? artifact.toolId} / ${labelFor('artifactTypes', artifact.artifactType, descriptor.labelJa)}`;
 }
 
 function revisionLabel(revision: ArtifactRevision): string {
@@ -290,7 +292,12 @@ export function ArtifactWorkspace(props: { open: boolean; onClose: () => void })
             payload: () => built.zipBytes,
           },
         ],
-        write: (bytes, name) => downloadBlob(name, bytes, 'application/zip'),
+        // ADOP-WO-0002 B04: a write goes through the platform port, so the same UI
+        // works in the browser (download) and in a host (bounded workspace write).
+        write: async (bytes, name) => {
+          const result = await platform().saveFile({ name, bytes, mime: 'application/zip' });
+          if (!result.saved) throw new Error(result.canceled ? '保存は取り消されました。' : '保存できませんでした。');
+        },
         ...(debug ? { debug: { reason } } : {}),
       });
       const kind = result.decision.kind === 'debug' ? 'デバッグ' : '通常';
@@ -332,7 +339,8 @@ export function ArtifactWorkspace(props: { open: boolean; onClose: () => void })
       });
     }
     const fileName = projectPackageFileName(built.fileNameStem);
-    downloadBlob(fileName, built.zipBytes, 'application/zip');
+    const saved = await platform().saveFile({ name: fileName, bytes: built.zipBytes, mime: 'application/zip' });
+    if (!saved.saved) throw new Error(saved.canceled ? '保存は取り消されました。' : '保存できませんでした。');
     return `プロジェクトパッケージ ${fileName} を書き出しました（${selected.length} 成果物 / SHA-256 ${built.zipHash.slice(0, 12)}… / manifest ${built.manifestHash.slice(0, 12)}…）`;
   }, [projectIds, includeSource]);
 

@@ -7,7 +7,7 @@ import { useEngineMode } from '../../lib/engineMode';
 import { useClearInput, useOpenedFile } from '../../lib/fileBus';
 import { readSourceFile } from '../../lib/fileInput';
 import { useInputArbiter } from '../../lib/inputArbiter';
-import { downloadBlob } from '../../lib/util';
+import { downloadBlob } from '../../lib/dom';
 import { useToolDraft } from '../../lib/drafts';
 import { useRequestGate } from '../../lib/requestGate';
 import { DraftStateBadge } from '../../components/DraftStateBadge';

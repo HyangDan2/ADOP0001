@@ -5,7 +5,9 @@ import { SourcePaneActions } from '../../components/SourcePaneActions';
 import { DiagnosticsAction } from '../../components/DiagnosticsAction';
 import { useEngineMode } from '../../lib/engineMode';
 import { useOpenedFile } from '../../lib/fileBus';
-import { copyText, downloadBlob, sha256Hex } from '../../lib/util';
+import { copyText, downloadBlob } from '../../lib/dom';
+import { labelFor } from '../../i18n';
+import { sha256Hex } from '../../lib/util';
 import { storageKey } from '../../lib/channel';
 import { useRequestGate, type RequestHandle } from '../../lib/requestGate';
 import { type KotohaOutput } from './adapter';
@@ -1077,7 +1079,7 @@ export function KotohaTool() {
                       <div key={warning.code} className="check-item">
                         <span className="check-mark">·</span>
                         <span>
-                          {warning.labelJa}
+                          {labelFor('warnings', warning.code, warning.labelJa)}
                           <span style={{ color: 'var(--muted)' }}> · {warning.count} 件{warning.detail ? ` · ${warning.detail}` : ''}</span>
                         </span>
                       </div>
@@ -1257,7 +1259,7 @@ export function KotohaTool() {
                 <div key={warning.code} className="check-item">
                   <span className="check-mark">·</span>
                   <span>
-                    {warning.labelJa}
+                    {labelFor('warnings', warning.code, warning.labelJa)}
                     <span style={{ color: 'var(--muted)' }}> · {warning.count} 件</span>
                   </span>
                 </div>

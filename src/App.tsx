@@ -28,6 +28,8 @@ import { TakaneTool } from './tools/takane/TakaneTool';
 import { ArtifactWorkspace } from './components/artifacts/ArtifactWorkspace';
 import { ProjectIntelligencePanel } from './components/project/ProjectIntelligencePanel';
 import { storageKey } from './lib/channel';
+import { enabled, product } from './product';
+import { shellText } from './i18n';
 
 type Theme = 'dark' | 'light';
 const THEME_KEY = storageKey('adop0001.theme');
@@ -59,6 +61,8 @@ function initialDrawer(): boolean {
 }
 
 export default function App() {
+  // ADOP-WO-0002 B04: brand and UI copy come from the active product profile.
+  const brand = product().brand;
   const [tool, setTool] = useState<ToolMeta>(() => toolFromHash(window.location.hash));
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -246,7 +250,12 @@ export default function App() {
     setSampleOpen(false);
     setDrawerOpen(true);
     setSampleNotice(
-      `${project.root}/ を読み込みました（${result.files} ファイル · 索引 ${result.indexedFiles} ファイル · シンボル ${result.symbols}）。エクスプローラーでファイルを選ぶと入力に読み込まれます。`,
+      shellText('sampleLoaded', {
+        root: project.root,
+        files: result.files,
+        indexed: result.indexedFiles,
+        symbols: result.symbols,
+      }),
     );
   };
 
@@ -265,8 +274,8 @@ export default function App() {
           type="button"
           className="icon-btn drawer-toggle"
           aria-pressed={drawerOpen}
-          aria-label={drawerOpen ? 'ワークスペースを閉じる' : 'ワークスペースを開く'}
-          title={drawerOpen ? 'ワークスペースを閉じる' : 'ワークスペースを開く'}
+          aria-label={drawerOpen ? shellText('drawerClose') : shellText('drawerOpen')}
+          title={drawerOpen ? shellText('drawerClose') : shellText('drawerOpen')}
           onClick={() => setDrawerOpen((open) => !open)}
           data-testid="workspace-toggle"
         >
@@ -275,12 +284,17 @@ export default function App() {
             <path d="M9 5v14" />
           </svg>
         </button>
-        <a className="brand" href="#/shiori" onClick={() => go('shiori')} aria-label="HD2Lab 青松館 ホーム">
+        <a
+          className="brand"
+          href="#/shiori"
+          onClick={() => go('shiori')}
+          aria-label={shellText('brandHome', { displayName: brand.displayName })}
+        >
           <span style={{ color: 'var(--accent)' }}>
             <Emblem size={24} />
           </span>
           <span className="brand-title">
-            <b>HD2Lab 青松館</b>
+            <b>{brand.displayName}</b>
           </span>
         </a>
         {/* WO-UAT-04 §2: one mode button next to the brand replaces the six-chip
@@ -290,8 +304,8 @@ export default function App() {
           className="mode-button"
           aria-haspopup="dialog"
           aria-expanded={modeOpen}
-          aria-label={`現在のモード: ${tool.japanese} ${tool.label}。押すとツールを選択できます。`}
-          title="ツール（モード）を選択"
+          aria-label={shellText('modeAria', { japanese: tool.japanese, label: tool.label })}
+          title={shellText('modeTitle')}
           onClick={() => setModeOpen(true)}
           data-testid="mode-button"
           data-tool={tool.id}
@@ -308,9 +322,9 @@ export default function App() {
             <button
               type="button"
               className="icon-btn"
-              aria-label="メニューを開く"
+              aria-label={shellText('menuOpen')}
               aria-expanded={menuOpen}
-              title="その他"
+              title={shellText('menuTitle')}
               onClick={() => {
                 setResetError(null);
                 setMenuOpen((open) => !open);
@@ -334,8 +348,8 @@ export default function App() {
                     className="theme-switch"
                     role="switch"
                     aria-checked={theme === 'light'}
-                    aria-label={theme === 'dark' ? 'Mist Pine（ライト）に切り替え' : 'Deep Cedar（ダーク）に切り替え'}
-                    title={theme === 'dark' ? 'Mist Pine（ライト）に切り替え' : 'Deep Cedar（ダーク）に切り替え'}
+                    aria-label={theme === 'dark' ? shellText('themeToLight') : shellText('themeToDark')}
+                    title={theme === 'dark' ? shellText('themeToLight') : shellText('themeToDark')}
                     onClick={() => {
                       setMenuOpen(false);
                       setTheme(theme === 'dark' ? 'light' : 'dark');
@@ -480,7 +494,9 @@ export default function App() {
       {fewShotOpen ? (
         <FewShotModal tool={tool} onClose={() => setFewShotOpen(false)} onChanged={refreshCounts} />
       ) : null}
-      {connectionOpen ? <ConnectionSettingsModal onClose={() => setConnectionOpen(false)} /> : null}
+      {/* B04: a capability a profile switches off is not rendered at all — the shared
+          component is the only implementation, so hiding it is the whole policy. */}
+      {connectionOpen && enabled('hybridAi') ? <ConnectionSettingsModal onClose={() => setConnectionOpen(false)} /> : null}
       <ModeSelectModal
         open={modeOpen}
         current={tool.id}
@@ -490,11 +506,12 @@ export default function App() {
         }}
         onClose={() => setModeOpen(false)}
       />
-      <ArtifactWorkspace
-        open={artifactWorkspaceOpen}
-        onClose={() => setArtifactWorkspaceOpen(false)}
-      />
-      <ProjectIntelligencePanel open={projectOpen} onClose={() => setProjectOpen(false)} />
+      {enabled('artifactWorkspace') ? (
+        <ArtifactWorkspace open={artifactWorkspaceOpen} onClose={() => setArtifactWorkspaceOpen(false)} />
+      ) : null}
+      {enabled('projectIntelligence') ? (
+        <ProjectIntelligencePanel open={projectOpen} onClose={() => setProjectOpen(false)} />
+      ) : null}
       <SampleProjectModal
         open={sampleOpen}
         activeToolId={tool.id}
@@ -505,7 +522,7 @@ export default function App() {
         <div className="toast toast-wide" role="status" data-testid="sample-notice">
           {sampleNotice}
           <button type="button" className="btn btn-sm" onClick={() => setSampleNotice(null)}>
-            閉じる
+            {shellText('close')}
           </button>
         </div>
       ) : null}

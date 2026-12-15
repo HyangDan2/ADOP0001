@@ -6,6 +6,7 @@
 
 import type { EngineAdapter, EngineRequest, EngineResult, ProviderMode } from '../../adapters/types';
 import { baseName, sha256Hex } from '../../lib/util';
+import { artifactBrand } from '../../engine/branding';
 import { parseSource, signatureOf, type FunctionInfo, type Statement } from '../../lib/source';
 
 export type PseudoStyle = 'standard' | 'narrative' | 'compact';
@@ -211,7 +212,7 @@ export function buildPseudocode(fileName: string, source: string, options: Yayoi
 
   const mdLines: string[] = [];
   mdLines.push(`# Pseudocode — ${baseName(fileName)}`, '');
-  mdLines.push(`*HD2Lab Aomatsukan · Yayoi — style: ${styleLabel[options.style]} · depth: ${options.depth}*`, '');
+  mdLines.push(`*${artifactBrand().productName} · Yayoi — style: ${styleLabel[options.style]} · depth: ${options.depth}*`, '');
   for (const block of blocks) {
     mdLines.push(`## ${block.function}`, '');
     mdLines.push('```text');
