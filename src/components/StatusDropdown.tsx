@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ENGINE_MODE_SHORT, setEngineMode, useEngineMode } from '../lib/engineMode';
 import { connectionSettingsStore, validateConnectionSettings } from '../engine/hybrid/settings';
-import { BUILD_COMMIT, BUILD_TIME, BUILD_VERSION, IS_BETA_BUILD } from '../lib/channel';
+import { BUILD_COMMIT, BUILD_TIME, BUILD_VERSION } from '../lib/channel';
 
 /**
  * WO-UAT-01 §5 — every status badge consolidated into one dropdown.
  *
- * The closed button keeps the compact essentials (engine mode, gateway state,
- * BETA channel) always visible; an error or an incomplete gateway setup adds a
- * red marker that is never hidden by the closed state. Secret material (the API
+ * The closed button keeps the compact essentials (engine mode, gateway state)
+ * always visible; an error or an incomplete gateway setup adds a red marker that
+ * is never hidden by the closed state. Secret material (the API
  * key) is never read or displayed — only whether the gateway is configured.
  */
 export function StatusDropdown(props: { onOpenConnection: () => void }) {
@@ -57,18 +57,6 @@ export function StatusDropdown(props: { onOpenConnection: () => void }) {
           {ENGINE_MODE_SHORT[engineMode]}
         </span>
         <span className="status-gateway">{configured ? 'Gateway 設定済み' : 'Gateway 未設定'}</span>
-        {IS_BETA_BUILD ? (
-          <span
-            className="beta-badge"
-            data-testid="beta-badge"
-            title={`BETA ビルド · ${BUILD_VERSION} · ${BUILD_COMMIT} · ${BUILD_TIME}`}
-          >
-            BETA
-            <small>
-              v{BUILD_VERSION} · {BUILD_COMMIT.slice(0, 7)}
-            </small>
-          </span>
-        ) : null}
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
           <path d={open ? 'm6 14 6-6 6 6' : 'm6 10 6 6 6-6'} />
         </svg>
@@ -126,7 +114,7 @@ export function StatusDropdown(props: { onOpenConnection: () => void }) {
             </div>
             <div className="status-row">
               <dt>チャンネル</dt>
-              <dd data-testid="status-channel">{IS_BETA_BUILD ? `BETA · v${BUILD_VERSION}` : `Production · v${BUILD_VERSION}`}</dd>
+              <dd data-testid="status-channel">Production · v{BUILD_VERSION}</dd>
             </div>
             <div className="status-row">
               <dt>Version</dt>

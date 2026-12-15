@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { ToolMeta } from '../adapters/registry';
 import { TOOLS } from '../adapters/registry';
-import { BUILD_CHANNEL, BUILD_COMMIT, BUILD_TIME, BUILD_VERSION, IS_BETA_BUILD } from '../lib/channel';
+import { BUILD_COMMIT, BUILD_TIME, BUILD_VERSION } from '../lib/channel';
 
 export type InfoTab = 'overview' | 'about';
 
@@ -138,7 +138,7 @@ export function InfoModal(props: { tool: ToolMeta; initialTab?: InfoTab; onClose
               </div>
               <div>
                 <dt>チャンネル</dt>
-                <dd data-testid="about-channel">{IS_BETA_BUILD ? `BETA（${BUILD_CHANNEL}）` : 'Production'}</dd>
+                <dd data-testid="about-channel">Production</dd>
               </div>
               <div>
                 <dt>Commit</dt>

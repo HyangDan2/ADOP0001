@@ -8,22 +8,22 @@ of an unchanged commit.
 ## 1. Standard lifecycle
 
 ```
-Feature Development → CI PASS → Beta Deploy Gate → PO UAT
+Feature Development → CI PASS → PO UAT (local/preview build)
 → defect fix (if needed) → RC Freeze → Main Merge Gate
 → Main CI PASS → Production Deploy Gate
 ```
 
-Beta verification never triggers production automatically. Each arrow is a
+UAT runs against a local or pull-request build: ADOP-WO-0002 A04 retired the
+separate beta channel, so there is no deployed staging URL. Each arrow is a
 separate decision with its own approval.
 
 ## 2. Approvals
 
 | Approval | Authority | Evidence recorded |
 | --- | --- | --- |
-| Beta deploy | PO | `approval_reference` in dispatch + live manifest |
 | Main merge | PO | PR / merge commit |
 | Production deploy | PO (after main CI PASS) | `approval_reference` + CI run ID in manifest |
-| Beta / production rollback | PO | `approval_reference` + prior approved SHA and required `artifact_run_id` (frozen dist + prior manifest) |
+| Production rollback | PO | `approval_reference` + prior approved SHA and required `artifact_run_id` (frozen dist + prior manifest) |
 
 A workflow run cannot produce a deployment without `approval_reference`,
 `source_sha`, `baseline_sha` and (for production) dispatch from `main` with
@@ -33,11 +33,14 @@ identity check — it is a traceability record of the PO decision.
 
 ## 3. Release channels
 
-- **Beta** — `/ADOP0001/beta/`, any approved branch/RC SHA. Purpose: PO UAT.
-  Data isolated by namespace. Removable; removal touches no production bytes and
-  no browser data.
 - **Production** — `/ADOP0001/`, approved main SHA only; the SHA must be an
-  ancestor of `origin/main`.
+  ancestor of `origin/main`. This is the only channel the product builds and
+  publishes (ADOP-WO-0002 A04 retired the beta channel).
+- **Retired beta overlay** — `/ADOP0001/beta/` is published history. Every later
+  deployment carries its bytes forward unchanged and refuses to publish if they
+  would change; it is never rewritten and never deleted by a deployment. Browser
+  storage keeps the names it has always used (`adop0001.*`, `adop0001-*`), so a
+  beta visitor's drafts, artifacts and settings stay readable.
 - **RC freeze** — code SHA, qualification SHA and evidence HEAD are recorded; any
   later product-code change invalidates the qualification evidence.
 
@@ -57,11 +60,12 @@ environment variables.
 
 ## 5. Preservation and rollback
 
-The live `site-manifest.json` is authoritative: it records each channel's source
-SHA, file hashes, artifact SHA-256, CI run, deployment time and approval
-reference. A rollback requires the prior deployment's `artifact_run_id`; its
+The live `site-manifest.json` is authoritative: it records the published
+channel's source SHA, file hashes, artifact SHA-256, CI run, deployment time and
+approval reference, plus the frozen hashes of the retired beta overlay. A
+rollback requires the prior deployment's `artifact_run_id`; its
 frozen `channel-dist-<sha>` must reproduce the approved manifest's hashes and the
-manifest must record an approval for that channel/SHA — a newer tree is never
+manifest must record an approval for that SHA — a newer tree is never
 rebuilt or used. Production rollback must use the previous approved main SHA and
 re-verifies the production baseline; after any production deploy/rollback the
 workflow emits a refreshed baseline artifact that must be reviewed and committed
@@ -69,7 +73,7 @@ before the next deploy (fail-closed).
 
 ## 6. Live Gateway policy
 
-No Live Gateway call is part of beta or production deployment. Live verification
+No Live Gateway call is part of a deployment. Live verification
 remains NOT TESTED until the PO separately approves cost/service calls. Deployment
 approval does not imply Live approval.
 
@@ -85,21 +89,21 @@ Current exceptions carried from G7 (unchanged by this order):
 - G6-RES-002 Live Gateway NOT TESTED.
 
 Deployment additions are themselves subject to backlog if P2/P3: they do not
-block the first beta deploy.
+block a production deploy.
 
 ## 8. Post-deploy checks
 
-After any approved deployment, verify: both URLs respond, beta badge shows the
-deployed SHA, production hashes are unchanged for a beta action (and vice
-versa), manifest approval reference matches the dispatch, and no automatic
-deploy ran on the main push. Record the results as deployment evidence; never
+After any approved deployment, verify: the production URL responds, the status
+dropdown shows the deployed SHA, the retired `/ADOP0001/beta/` overlay returns 200
+and its hashes are unchanged, the manifest approval reference matches the
+dispatch, and no automatic deploy ran on the main push. Record the results as deployment evidence; never
 mark an unexecuted check as PASS.
 
 ## 9. Roles
 
 - Q00 — engineering lead, policy and integration.
 - Q03 — workflow, build artifacts, deployment integrity.
-- Q04 — environment configuration, storage namespace, beta identity UI.
+- Q04 — environment configuration, storage names and build identity.
 - Q05 — scoped QA for the deployment change only.
 
 Existing squad is reused; no additional agents for standard deployments.

@@ -1,4 +1,11 @@
-# Beta Deployment Specification (WO-OPS-01)
+# Beta Deployment Specification (WO-OPS-01) — RETIRED
+
+> **RETIRED (ADOP-WO-0002 A04, 2026-12-15).** The beta channel is no longer
+> built, previewed or deployed. This document is kept as the historical record of
+> how the dual-channel site worked; nothing here is a current instruction. The
+> published overlay at `/ADOP0001/beta/` is left in place byte for byte and is
+> never rewritten. Current deployment behaviour is documented in
+> `docs/RELEASE_MANAGEMENT_POLICY.md` and `tools/release/site.mjs`.
 
 On-demand, zero-cost beta channel on the existing GitHub Pages site. One
 repository, one build pipeline, two channels.

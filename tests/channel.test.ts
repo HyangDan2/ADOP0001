@@ -1,10 +1,14 @@
 /**
- * WO-OPS-01B — production storage names are frozen; beta names are disjoint.
- * These are the exact names found across the source tree at the time of the
- * change, so a future key that forgets the namespace shows up here.
+ * WO-OPS-01B — the storage names of the published site are frozen.
+ *
+ * ADOP-WO-0002 A04 retired the beta channel, so there is no second namespace any
+ * more; what still matters is that every name the product writes is the exact
+ * name earlier releases wrote. These are the names found across the source tree,
+ * so a future key that invents a new name shows up here instead of silently
+ * orphaning a visitor's drafts, artifacts or settings.
  */
 import { describe, expect, it } from 'vitest';
-import { namespaceDbName, namespaceKey } from '../src/lib/channel';
+import { databaseName, storageKey } from '../src/lib/channel';
 
 const KEYS = [
   'adop0001.theme',
@@ -28,24 +32,14 @@ const DBS = [
   'adop0001_fewshot_v1',
 ];
 
-describe('channel storage namespaces', () => {
-  it('leaves every production key and database name untouched', () => {
-    for (const key of KEYS) expect(namespaceKey(key, 'production')).toBe(key);
-    for (const name of DBS) expect(namespaceDbName(name, 'production')).toBe(name);
+describe('published storage names', () => {
+  it('leaves every key and database name untouched', () => {
+    for (const key of KEYS) expect(storageKey(key)).toBe(key);
+    for (const name of DBS) expect(databaseName(name)).toBe(name);
   });
 
-  it('maps beta keys under one prefix without collisions', () => {
-    const beta = KEYS.map((key) => namespaceKey(key, 'beta'));
-    expect(new Set(beta).size).toBe(KEYS.length);
-    expect(namespaceKey('adop0001.theme', 'beta')).toBe('adop0001.beta.theme');
-    for (const key of beta) expect(key.startsWith('adop0001.beta.')).toBe(true);
-    for (const key of beta) expect(KEYS).not.toContain(key);
-  });
-
-  it('maps beta databases with the same separator as the production name', () => {
-    expect(namespaceDbName('adop0001-artifacts', 'beta')).toBe('adop0001-beta-artifacts');
-    expect(namespaceDbName('adop0001_fewshot_v1', 'beta')).toBe('adop0001_beta_fewshot_v1');
-    expect(namespaceDbName('adop0001.project-index', 'beta')).toBe('adop0001.beta.project-index');
-    for (const name of DBS) expect(namespaceDbName(name, 'beta')).not.toBe(name);
+  it('does not derive a second namespace', () => {
+    expect(storageKey('adop0001.theme')).not.toContain('beta');
+    expect(databaseName('adop0001-artifacts')).not.toContain('beta');
   });
 });

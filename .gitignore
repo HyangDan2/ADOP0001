@@ -1,6 +1,5 @@
 node_modules/
 dist/
-dist-beta/
 .vite/
 coverage/
 playwright-report/

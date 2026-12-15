@@ -1,44 +1,26 @@
 /**
- * Deployment channel identity (WO-OPS-01A/B).
+ * Build identity and the frozen storage names of the published site.
  *
- * One codebase, two channels: `production` (served at /ADOP0001/) and `beta`
- * (served at /ADOP0001/beta/). The channel is baked in at build time. Production
- * keeps every storage name exactly as it was; beta gets its own namespace so a
- * beta session cannot rewrite production drafts, artifacts or gateway settings.
- * The namespace is a collision guard, not a security boundary.
+ * ADOP-WO-0002 A04 retired the beta channel (WO-OPS-01A/B): the product is built
+ * once and published once at /ADOP0001/, so there is no longer a per-channel
+ * storage namespace. The names below are the ones every release has written since
+ * WO-OPS-01 and they stay exactly as they were, so a browser that already holds
+ * drafts, artifacts, project indexes, gateway settings or preferences keeps read
+ * access to them across the update. `storageKey`/`databaseName` remain the single
+ * entry point for those names: a release that forgets one shows up in
+ * tests/channel.test.ts.
  */
 
-export type DeploymentChannel = 'production' | 'beta';
-
-function readChannel(): DeploymentChannel {
-  return import.meta.env.VITE_ADOP_CHANNEL === 'beta' ? 'beta' : 'production';
-}
-
-export const BUILD_CHANNEL: DeploymentChannel = readChannel();
-export const IS_BETA_BUILD = BUILD_CHANNEL === 'beta';
 export const BUILD_VERSION: string = import.meta.env.VITE_ADOP_VERSION ?? '0.0.0';
 export const BUILD_COMMIT: string = import.meta.env.VITE_ADOP_COMMIT ?? 'unknown';
 export const BUILD_TIME: string = import.meta.env.VITE_ADOP_BUILD_TIME ?? '';
 
-/** `adop0001.theme` → `adop0001.beta.theme`; production keys never change. */
-export function namespaceKey(key: string, channel: DeploymentChannel = BUILD_CHANNEL): string {
-  if (channel === 'production') return key;
-  const prefix = 'adop0001.';
-  return key.startsWith(prefix) ? `${prefix}beta.${key.slice(prefix.length)}` : `${prefix}beta.${key}`;
-}
-
-/** `adop0001-drafts` → `adop0001-beta-drafts`; production names never change. */
-export function namespaceDbName(name: string, channel: DeploymentChannel = BUILD_CHANNEL): string {
-  if (channel === 'production') return name;
-  const match = name.match(/^adop0001([-_.])(.*)$/);
-  if (!match) return `adop0001-beta-${name}`;
-  return `adop0001${match[1]}beta${match[1]}${match[2]}`;
-}
-
+/** A localStorage key exactly as the product has always written it. */
 export function storageKey(key: string): string {
-  return namespaceKey(key);
+  return key;
 }
 
+/** An IndexedDB database name exactly as the product has always written it. */
 export function databaseName(name: string): string {
-  return namespaceDbName(name);
+  return name;
 }

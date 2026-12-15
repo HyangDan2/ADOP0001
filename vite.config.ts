@@ -31,10 +31,9 @@ function cspMetaPlugin(): Plugin {
   };
 }
 
-// ADOP0001 is published under a GitHub Pages project sub-path. WO-OPS-01A adds
-// a second channel under /ADOP0001/beta/; the base is the only difference.
-const channel = process.env.ADOP_CHANNEL === 'beta' ? 'beta' : 'production';
-const base = channel === 'beta' ? '/ADOP0001/beta/' : '/ADOP0001/';
+// ADOP0001 is published under a GitHub Pages project sub-path. ADOP-WO-0002 A04
+// retired the beta channel, so this is the only base the product is built for.
+const base = '/ADOP0001/';
 
 function resolveCommit(): string {
   if (process.env.ADOP_COMMIT) return process.env.ADOP_COMMIT;
@@ -46,7 +45,6 @@ function resolveCommit(): string {
 }
 
 const buildInfo = {
-  'import.meta.env.VITE_ADOP_CHANNEL': JSON.stringify(channel),
   'import.meta.env.VITE_ADOP_VERSION': JSON.stringify(
     JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version,
   ),

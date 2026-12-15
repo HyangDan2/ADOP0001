@@ -27,7 +27,7 @@ import { clearEngineCache } from './engine/core/runner';
 import { TakaneTool } from './tools/takane/TakaneTool';
 import { ArtifactWorkspace } from './components/artifacts/ArtifactWorkspace';
 import { ProjectIntelligencePanel } from './components/project/ProjectIntelligencePanel';
-import { IS_BETA_BUILD, storageKey } from './lib/channel';
+import { storageKey } from './lib/channel';
 
 type Theme = 'dark' | 'light';
 const THEME_KEY = storageKey('adop0001.theme');
@@ -79,9 +79,6 @@ export default function App() {
   const [resetError, setResetError] = useState<string | null>(null);
   const [sampleNotice, setSampleNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (IS_BETA_BUILD) document.title = `[BETA] ${document.title}`;
-  }, []);
   const [resetBusy, setResetBusy] = useState(false);
   /** Bumped after an explicit draft reset so the open tool re-reads empty storage. */
   const [draftEpoch, setDraftEpoch] = useState(0);
