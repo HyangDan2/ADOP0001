@@ -1,10 +1,11 @@
-# ADOP0001 quality gate and channel deployments (WO-OPS-01).
+# ADOP0001 quality gate and production deployment.
 #
 # The gate runs on every pull request, every push to main, and on demand. A push
 # to main never publishes. Publishing is an explicit workflow_dispatch action
 # with an approval reference, and only the deploy job receives pages/id-token
-# write. Production and beta are one site assembled from the live bytes plus one
-# channel overlay; the untouched channel is hash-verified before upload.
+# write. The site is assembled from the live bytes plus the production build; the
+# retired beta overlay and every other file this release does not own are
+# hash-verified and carried forward unchanged before upload.
 #
 # A missing optional toolchain is reported as SKIP with its reason and never as a
 # pass. QA_LANGUAGE_REQUIRED names the project-language toolchains CI must have;
@@ -23,9 +24,6 @@ on:
         default: gate-only
         options:
           - gate-only
-          - beta-deploy
-          - beta-rollback
-          - beta-remove
           - production-deploy
           - production-rollback
       source_ref:
@@ -90,8 +88,8 @@ jobs:
         run: |
           set -eu
           case "$ACTION" in
-            beta-deploy|beta-rollback|beta-remove|production-deploy|production-rollback) : ;;
-            *) echo "unknown deployment action: $ACTION" >&2; exit 1 ;;
+            production-deploy|production-rollback) : ;;
+            *) echo "unknown deployment action: $ACTION (only production is published)" >&2; exit 1 ;;
           esac
           case "$SOURCE_SHA" in
             (*[!0-9a-f]*|'') echo "source_sha must be a 40-character lowercase SHA" >&2; exit 1 ;;
@@ -125,20 +123,22 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA" || { echo "checked-out HEAD is not source_sha" >&2; exit 1; }
           if [ -n "$SOURCE_REF" ]; then
             git fetch --no-tags origin "+refs/heads/*:refs/remotes/origin/*" "+refs/tags/*:refs/tags/*" >/dev/null 2>&1
-            RESOLVED=$(git rev-parse "$SOURCE_REF^{commit}")
+            # The checkout is detached and branches are fetched into
+            # refs/remotes/origin/*, so a branch source_ref is resolved there.
+            REF_TARGET="refs/remotes/origin/${SOURCE_REF#refs/heads/}"
+            case "$SOURCE_REF" in
+              refs/heads/*) RESOLVED=$(git rev-parse "$REF_TARGET^{commit}") ;;
+              *) RESOLVED=$(git rev-parse "$SOURCE_REF^{commit}" || git rev-parse "$REF_TARGET^{commit}") ;;
+            esac
             test "$RESOLVED" = "$SOURCE_SHA" || { echo "source_ref $SOURCE_REF resolves to $RESOLVED, not source_sha" >&2; exit 1; }
           fi
-          case "$ACTION" in
-            production-*)
-              test "$GITHUB_REF" = "refs/heads/main" || { echo "production deployment must be dispatched from main" >&2; exit 1; }
-              case "$SOURCE_REF" in
-                refs/heads/main|main) : ;;
-                *) echo "source_ref must be refs/heads/main for production actions" >&2; exit 1 ;;
-              esac
-              git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1
-              git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main || { echo "production source_sha is not on main" >&2; exit 1; }
-              ;;
+          test "$GITHUB_REF" = "refs/heads/main" || { echo "production deployment must be dispatched from main" >&2; exit 1; }
+          case "$SOURCE_REF" in
+            refs/heads/main|main) : ;;
+            *) echo "source_ref must be refs/heads/main for production actions" >&2; exit 1 ;;
           esac
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1
+          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main || { echo "production source_sha is not on main" >&2; exit 1; }
           echo "deployment SHA verified: $SOURCE_SHA (baseline $BASELINE_SHA)"
 
       - name: Prior CI evidence for the SHA
@@ -254,26 +254,18 @@ jobs:
             qa-artifacts
           if-no-files-found: ignore
 
-      # 10. Beta channel build for a beta deployment (production dist is kept).
-      - name: Build beta channel
-        if: github.event_name == 'workflow_dispatch' && (inputs.action == 'beta-deploy' || inputs.action == 'beta-rollback') && inputs.artifact_run_id == ''
-        env:
-          ADOP_CHANNEL: beta
-          ADOP_COMMIT: ${{ inputs.source_sha }}
-        run: npx vite build --outDir dist-beta
-
-      # 11. Freeze the channel dist for deployment and future rollback.
+      # 10. Freeze the production dist for deployment and future rollback.
       - name: Upload channel dist
-        if: github.event_name == 'workflow_dispatch' && inputs.action != 'gate-only' && inputs.action != 'beta-remove' && inputs.artifact_run_id == ''
+        if: github.event_name == 'workflow_dispatch' && inputs.action != 'gate-only' && inputs.artifact_run_id == ''
         uses: actions/upload-artifact@v4
         with:
           name: channel-dist-${{ inputs.source_sha }}
-          path: ${{ (inputs.action == 'beta-deploy' || inputs.action == 'beta-rollback') && 'dist-beta' || 'dist' }}
+          path: dist
           retention-days: 90
 
-  # 12. Channel deployment: assemble the live site plus one overlay, then publish.
+  # 11. Production deployment: assemble the live site plus the build, then publish.
   deploy:
-    if: github.event_name == 'workflow_dispatch' && inputs.action != 'gate-only' && (startsWith(inputs.action, 'beta-') || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'gate-only' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -303,14 +295,14 @@ jobs:
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA" || { echo "deploy checkout is not source_sha" >&2; exit 1; }
 
       - name: Download channel dist
-        if: inputs.action != 'beta-remove' && inputs.artifact_run_id == ''
+        if: inputs.artifact_run_id == ''
         uses: actions/download-artifact@v4
         with:
           name: channel-dist-${{ inputs.source_sha }}
           path: channel-dist
 
       - name: Download frozen rollback artifact
-        if: inputs.action != 'beta-remove' && inputs.artifact_run_id != ''
+        if: inputs.artifact_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
@@ -333,10 +325,8 @@ jobs:
           set -eu
           PRIOR_MANIFEST=$(find prior -name 'manifest-*.json' -type f | head -n 1)
           test -n "$PRIOR_MANIFEST" || { echo "prior deployment manifest artifact missing" >&2; exit 1; }
-          CHANNEL=beta
-          case "$ACTION" in production-rollback) CHANNEL=production ;; esac
           PRIOR_APPROVAL=$(node tooling/tools/release/site.mjs rollback-check \
-            --manifest "$PRIOR_MANIFEST" --channel "$CHANNEL" --sha "$SOURCE_SHA" --dist channel-dist --print approval)
+            --manifest "$PRIOR_MANIFEST" --channel production --sha "$SOURCE_SHA" --dist channel-dist --print approval)
           echo "prior_approval=$PRIOR_APPROVAL" >> "$GITHUB_OUTPUT"
 
       - name: Capture live site and assemble candidate
@@ -351,7 +341,7 @@ jobs:
         run: |
           set -eu
           BASE="https://hyangdan2.github.io/ADOP0001/"
-          if [ "$ACTION" != "beta-remove" ] && [ ! -f channel-dist/index.html ]; then
+          if [ ! -f channel-dist/index.html ]; then
             echo "channel dist index.html missing" >&2; exit 1
           fi
           mkdir -p live archive
@@ -370,7 +360,6 @@ jobs:
           cp "site/site-manifest.json" "archive/manifest-${ACTION}-${SOURCE_SHA}.json"
 
       - name: Emit production baseline for the approved deployment
-        if: inputs.action == 'production-deploy' || inputs.action == 'production-rollback'
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: node tooling/tools/release/site.mjs baseline --site site --sha "$SOURCE_SHA" --out archive/production-baseline.json
