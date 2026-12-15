@@ -132,13 +132,23 @@ export const JPEG_320x200_BASE64 =
 export interface DocxFixture {
   document: string;
   extra?: Record<string, string>;
+  /**
+   * Root namespace declarations. Defaults to `W_NS`; pass `REAL_WORD_W_NS` to build a
+   * package the way Word, LibreOffice and python-docx actually write one, where the
+   * `a` / `pic` prefixes are declared locally on `wp:inline` and *not* on
+   * `w:document` (the DEF-01 shape).
+   */
+  namespaces?: string;
 }
 
 export async function packDocx(fixture: DocxFixture): Promise<Uint8Array> {
   const zip = new JSZip();
   zip.file('[Content_Types].xml', CONTENT_TYPES);
   zip.file('_rels/.rels', PACKAGE_RELS);
-  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${W_NS}><w:body>${fixture.document}</w:body></w:document>`);
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${fixture.namespaces ?? W_NS}><w:body>${fixture.document}</w:body></w:document>`,
+  );
   zip.file('word/styles.xml', STYLES);
   zip.file('word/numbering.xml', NUMBERING);
   zip.file('word/_rels/document.xml.rels', DOCUMENT_RELS);
@@ -206,6 +216,45 @@ export function imageDocx(): Promise<Uint8Array> {
     SECT_PR,
   ].join('');
   return packDocx({ document });
+}
+
+/**
+ * The declarations a real Word document carries: `w`, `r`, `wp` (and `mc`), with the
+ * DrawingML prefixes declared only on the picture element itself.
+ */
+const REAL_WORD_W_NS = [
+  'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',
+  'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"',
+  'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"',
+  'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"',
+  'mc:Ignorable="w14 wp14"',
+].join(' ');
+
+/**
+ * DEF-01 fixture — a document written the way Word writes it.
+ *
+ * The body carries one preserved picture paragraph (`w:drawing` with a `pic:pic`
+ * inside) whose `a` / `pic` namespaces are declared *on `wp:inline`*, and one plain
+ * paragraph. The root element has neither `xmlns:a` nor `xmlns:pic`, which is what
+ * made the unfixed rebuild produce namespace-unbound XML:
+ * `Namespace prefix a on graphic is not defined`.
+ */
+export function realWordPictureDocx(): Promise<Uint8Array> {
+  const picture =
+    '<w:p><w:r><w:drawing>' +
+    '<wp:inline xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+    'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" ' +
+    'distT="0" distB="0" distL="0" distR="0">' +
+    '<wp:extent cx="1219200" cy="762000"/><wp:docPr id="1" name="Picture 1"/>' +
+    '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+    '<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Picture 1"/><pic:cNvPicPr/></pic:nvPicPr>' +
+    '<pic:blipFill><a:blip r:embed="rId10"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1219200" cy="762000"/></a:xfrm>' +
+    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>' +
+    '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+  const document = [para('Real Word document', 'Heading1'), picture, para('Body text after the picture.'), SECT_PR].join('');
+  return packDocx({ document, namespaces: REAL_WORD_W_NS });
 }
 
 /** Two numbered lists (decimal, then lowerLetter restarting at 3) plus a nested level. */
