@@ -107,7 +107,8 @@ describe('WO-OPS-01 final corrections', () => {
       artifactSha256: string;
     };
     expect(baseline.kind).toBe('adop0001.production-baseline.v1');
-    expect(baseline.sourceSha).toBe('04dd2fc0808e199d5baa09b8b290a5dee25dd4a4');
+    // Refreshed by the ADOP-WO-0002 A06 production deployment (run 49529353525).
+    expect(baseline.sourceSha).toBe('d89f9f29d5209444bd1675ea6031de11af958328');
     expect(Object.keys(baseline.files)).toHaveLength(11);
     expect(baseline.artifactSha256).toMatch(/^[0-9a-f]{64}$/);
     expect(live).toContain('baseline_sha:');
