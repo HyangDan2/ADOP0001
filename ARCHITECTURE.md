@@ -1125,6 +1125,14 @@ clipboard fallback, `<input type="file">`). A native wrapper implements `HostBri
 `createHostPlatform(bridge)` before the first render; the engine is untouched because it takes and
 returns bytes.
 
+The product's user file-open buttons go through `openUserFile` (`src/platform/userFile.ts`): with an
+installed host port the click asks the host for the file (`openFile`) and hands the result to the
+same handler the input would have called; in a browser it does nothing and the button keeps opening
+its own `<input type="file">`. A cancelled or failed host pick changes no state. Buttons that open
+**several** files at once (workspace files, few-shot multi-import, project files/folder) still use
+`<input type="file" multiple>` because the port's `openFile` returns one file; giving them a host
+dialog is a contract change, not a UI change.
+
 ### 7.5 Build profiles (`vite.config.ts`)
 
 | Profile | Output | Base | Document |

@@ -24,6 +24,8 @@ import {
   type FewShotStorage,
 } from '../lib/fewShotStore';
 
+import { openUserFile } from '../platform/userFile';
+
 const TAKANE_LANGUAGES: { value: string; label: string }[] = [
   { value: 'python', label: 'Python' },
   { value: 'c', label: 'C' },
@@ -41,6 +43,11 @@ interface Draft {
   targetLanguage: string;
   enabled: boolean;
 }
+
+/** The open buttons' host pickers (C-01); each keeps the `accept` its input carries. */
+const BUNDLE_FILE_PICK = { description: 'Few-shot バンドル', accept: '.json,.fewshot.json,application/json' };
+const INPUT_FILE_PICK = { description: '入力ファイル', accept: FEW_SHOT_FILE_ACCEPT };
+const OUTPUT_FILE_PICK = { description: '出力ファイル', accept: FEW_SHOT_FILE_ACCEPT };
 
 const EMPTY_DRAFT: Draft = {
   title: '',
@@ -424,7 +431,11 @@ export function FewShotModal(props: { tool: ToolMeta; onClose: () => void; onCha
               <button type="button" className="btn btn-sm" onClick={exportBundle} data-testid="fewshot-export">
                 .fewshot.json を書き出す
               </button>
-              <label className="btn btn-sm">
+              <label
+                className="btn btn-sm"
+                onClick={(event) => void openUserFile(event, BUNDLE_FILE_PICK, (files) => importBundle(files[0]))}
+                data-testid="fewshot-import-open"
+              >
                 .fewshot.json を読み込む
                 <input
                   type="file"
@@ -525,7 +536,11 @@ export function FewShotModal(props: { tool: ToolMeta; onClose: () => void; onCha
                   <div className="fs-slot">
                     <div className="fs-slot-head">
                       <span>入力ファイル（任意）</span>
-                      <label className="btn btn-sm">
+                      <label
+                        className="btn btn-sm"
+                        onClick={(event) => void openUserFile(event, INPUT_FILE_PICK, (files) => attachInputFile(files[0]))}
+                        data-testid="fewshot-input-open"
+                      >
                         ファイルを開く
                         <input
                           type="file"
@@ -552,7 +567,11 @@ export function FewShotModal(props: { tool: ToolMeta; onClose: () => void; onCha
                   <div className="fs-slot">
                     <div className="fs-slot-head">
                       <span>出力ファイル（必須）</span>
-                      <label className="btn btn-sm">
+                      <label
+                        className="btn btn-sm"
+                        onClick={(event) => void openUserFile(event, OUTPUT_FILE_PICK, (files) => attachOutputFile(files[0]))}
+                        data-testid="fewshot-output-open"
+                      >
                         ファイルを開く
                         <input
                           type="file"

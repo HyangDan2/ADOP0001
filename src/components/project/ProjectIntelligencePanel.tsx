@@ -14,8 +14,8 @@ import {
   type ProjectExecutionTrace,
 } from '../../engine/project/execution';
 import { planProjectHybridRequest } from '../../features/project/projectAnalysis';
-import {
-  PROJECT_IMPORT_LIMITS,
+import { openUserFile } from '../../platform/userFile';
+import { PROJECT_IMPORT_LIMITS,
   readProjectFiles,
   readProjectZip,
   type ProjectFileLike,
@@ -42,6 +42,9 @@ import { semanticSearch, type SemanticSearchResult } from '../../engine/project/
  * index under a fixed id, so the explorer, every tool's project context and this
  * analysis can never disagree about which project is open.
  */
+
+/** C-01: the ZIP open button's host picker — same accept as its input, native dialog in a host. */
+const PROJECT_ZIP_PICK = { description: 'プロジェクト ZIP', accept: '.zip,application/zip' };
 
 interface PlanSummary {
   allowed: boolean;
@@ -451,7 +454,11 @@ export function ProjectIntelligencePanel({ open, onClose }: { open: boolean; onC
               }}
             />
           </label>
-          <label className="btn btn-sm">
+          <label
+            className="btn btn-sm"
+            onClick={(event) => void openUserFile(event, PROJECT_ZIP_PICK, (files) => importZip(files[0]))}
+            data-testid="project-import-zip-open"
+          >
             ZIP を読み込む
             <input
               type="file"

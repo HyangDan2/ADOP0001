@@ -40,6 +40,7 @@ import {
 import { artifactRepository } from '../../lib/artifacts/capture';
 import { labelFor } from '../../i18n';
 import { platform } from '../../platform';
+import { openUserFile } from '../../platform/userFile';
 import {
   assertStoredExportEligible,
   guardStoredExport,
@@ -143,6 +144,10 @@ function useWorkspaceData(open: boolean, selectedId: string | null) {
 }
 
 type DependencyStatus = 'current' | 'historical' | 'missing';
+
+/** C-01: the read-only package verification input's host picker (same accept as the input). */
+const PACKAGE_IMPORT_ACCEPT = '.zip,application/zip';
+const PACKAGE_IMPORT_PICK = { description: 'アーティファクトパッケージ', accept: PACKAGE_IMPORT_ACCEPT };
 
 function dependencyStatusFor(
   dependency: ArtifactDependency,
@@ -618,7 +623,8 @@ export function ArtifactWorkspace(props: { open: boolean; onClose: () => void })
                     <span>パッケージ検証（ZIP・読み取り専用）</span>
                     <input
                       type="file"
-                      accept=".zip,application/zip"
+                      accept={PACKAGE_IMPORT_ACCEPT}
+                      onClick={(event) => void openUserFile(event, PACKAGE_IMPORT_PICK, (files) => verifyPackage(files[0]))}
                       onChange={(event) => {
                         const file = event.target.files?.[0];
                         event.target.value = '';
