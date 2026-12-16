@@ -2,12 +2,17 @@ import { useEffect, useState } from 'react';
 import type { FewShotExample } from '../adapters/types';
 import type { ToolMeta } from '../adapters/registry';
 import { FEW_SHOT_FILE_ACCEPT, languageTagFor } from '../lib/fileKinds';
+import { openUserFile } from '../platform/userFile';
 import { MAX_INSTRUCTION_LENGTH, PROMPT_PLACEHOLDER, readPrompt, savePrompt } from '../lib/promptStore';
 import { FEW_SHOT_LIMITS, deleteExample, listExamples, saveExample, setExampleEnabled } from '../lib/fewShotStore';
 import { errorMessage } from '../lib/requestGate';
 
 /** One attachment may not exceed the per-example text budget. */
 const MAX_ATTACHMENT_BYTES = FEW_SHOT_LIMITS.exampleBytes;
+
+/** The two open buttons' host pickers (C-01): same accept as the input, native dialog in a host. */
+const INPUT_FILE_PICK = { description: '入力ファイル', accept: FEW_SHOT_FILE_ACCEPT };
+const OUTPUT_FILE_PICK = { description: '出力ファイル', accept: FEW_SHOT_FILE_ACCEPT };
 
 type SaveState = 'saved' | 'unsaved' | 'error';
 
@@ -96,6 +101,17 @@ export function PromptPane(props: {
       announce(`${label}を読み取れませんでした（${errorMessage(cause, '理由不明')}`.concat('）'));
       return null;
     }
+  };
+
+  /** The slot update both the browser input and the host picker feed. */
+  const applyInputFile = async (file: File) => {
+    const slot = await readAttachment(file, '入力ファイル');
+    if (slot) setInputSlot(slot);
+  };
+
+  const applyOutputFile = async (file: File) => {
+    const slot = await readAttachment(file, '出力ファイル');
+    if (slot) setOutputSlot(slot);
   };
 
   const active = examples.filter((example) => example.enabled);
@@ -189,7 +205,11 @@ export function PromptPane(props: {
         </div>
 
         <div className="fs-quick">
-          <label className="btn btn-sm">
+          <label
+            className="btn btn-sm"
+            onClick={(event) => void openUserFile(event, INPUT_FILE_PICK, (files) => applyInputFile(files[0]))}
+            data-testid="prompt-input-open"
+          >
             {inputSlot ? `入力: ${inputSlot.name}` : '入力ファイルを開く'}
             <input
               type="file"
@@ -200,12 +220,15 @@ export function PromptPane(props: {
                 const file = event.target.files?.[0];
                 event.target.value = '';
                 if (!file) return;
-                const slot = await readAttachment(file, '入力ファイル');
-                if (slot) setInputSlot(slot);
+                await applyInputFile(file);
               }}
             />
           </label>
-          <label className="btn btn-sm">
+          <label
+            className="btn btn-sm"
+            onClick={(event) => void openUserFile(event, OUTPUT_FILE_PICK, (files) => applyOutputFile(files[0]))}
+            data-testid="prompt-output-open"
+          >
             {outputSlot ? `出力: ${outputSlot.name}` : '出力ファイルを開く'}
             <input
               type="file"
@@ -216,8 +239,7 @@ export function PromptPane(props: {
                 const file = event.target.files?.[0];
                 event.target.value = '';
                 if (!file) return;
-                const slot = await readAttachment(file, '出力ファイル');
-                if (slot) setOutputSlot(slot);
+                await applyOutputFile(file);
               }}
             />
           </label>
